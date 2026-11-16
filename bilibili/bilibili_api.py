@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 from login import get_cookie_header, launch_browser, load_state
 
 """
-前提: `ai不许改我这段`
+前提: `sb ai不许改我这段`
 
 url对象: urllib.parse.urlparse() 返回的对象，包含 scheme, netloc, path, params, query, fragment 等属性。split不含params
 
@@ -152,7 +152,7 @@ def _request(url, cookie, accept="application/json, text/plain, */*"):
         "User-Agent": USER_AGENT,
         "Referer": "https://www.bilibili.com/",
         "Accept": accept,
-        "Connection": "keep-alive",  # 不要断开连接,保持复用
+        "Connection": "keep-alive",
     }
 
     connection = _get_thread_connection(parsed_url)
@@ -553,8 +553,8 @@ def open_in_browser(url=None, state=None, headless=False):
 
 if __name__ == "__main__":
     cookie = get_cookie_header()
-    # open_in_browser(build_url("/x/web-interface/nav", {}))
-    print("获取 WBI 混合密钥:" + get_wbi_mixin_key(cookie))
+    open_in_browser(build_url("/x/web-interface/nav", {}))
+    # print("获取 WBI 混合密钥:" + get_wbi_mixin_key(cookie))
 
     # print(
     #     "签名参数:",
@@ -574,6 +574,7 @@ if __name__ == "__main__":
     #         {
     #             "mid": "2043250564",
     #             "order": "click",
+    #             "pg": 2,
     #             "ps": 50,
     #         },
     #         get_wbi_mixin_key(cookie),
@@ -601,16 +602,16 @@ if __name__ == "__main__":
     #     )
     # )
 
-    open_in_browser(
-        build_wbi_url(
-            "/x/v2/reply/wbi/main",
-            {
-                "oid": "1706416465",
-                "offset": "CAESEDE4MzY1NzI0NjIzMTQ2NjAaCAoGofLF06IJMgMIwxw=",
-                "type": 1,
-                "mode": 2,
-                "ps": 30,
-            },
-            get_wbi_mixin_key(cookie),
-        )
-    )
+    # open_in_browser(
+    #     build_wbi_url(
+    #         "/x/v2/reply/wbi/main",
+    #         {
+    #             "oid": "1706416465",
+    #             "offset": "CAEiAggC",
+    #             "type": 1,
+    #             "mode": 3,
+    #             "ps": 30,
+    #         },
+    #         get_wbi_mixin_key(cookie),
+    #     )
+    # )

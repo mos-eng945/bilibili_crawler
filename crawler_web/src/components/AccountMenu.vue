@@ -8,7 +8,7 @@ import {
   UserRound,
 } from '@lucide/vue'
 
-import { signOut } from '@/auth'
+import { currentUser, signOut } from '@/auth'
 
 const accountOpen = ref(false)
 const accountMenu = ref(null)
@@ -65,7 +65,7 @@ onBeforeUnmount(() => {
       <span class="account__avatar">
         <img src="@/assets/brand.svg" alt="" width="26" height="26" />
       </span>
-      <span class="account__label">账号</span>
+      <span class="account__label">{{ currentUser?.username || '账号' }}</span>
       <ChevronDown
         class="account__chevron"
         :class="{ 'is-open': accountOpen }"
@@ -87,7 +87,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="account-card__identity">
-          <h2>crawler_user</h2>
+          <h2>{{ currentUser?.username || '未登录' }}</h2>
         </div>
 
         <nav class="account-links" aria-label="账号功能">

@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 //@指向src目录,在vite.config.js中配置了
@@ -67,6 +68,17 @@ router.beforeEach((to) => {
   }
 
   return true
+})
+
+// 页面已打开时收到 401，返回登录页并保留原页面地址。
+watch(authenticated, (isAuthenticated) => {
+  const currentRoute = router.currentRoute.value
+  if (!isAuthenticated && currentRoute.meta.requiresAuth) {
+    router.replace({
+      name: 'login',
+      query: { redirect: currentRoute.fullPath },
+    })
+  }
 })
 
 export default router//导出路由

@@ -1,6 +1,9 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
+import { getVideo } from '@/api'
+import DataTable from '@/components/DataTable.vue'
+import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
 
 const categories = [
   { id: 'all', label: '全部' },
@@ -12,7 +15,82 @@ const categories = [
 
 const selectedCategory = ref('all')
 const searchQuery = ref('')
-const columns = ref([])
+const video = ref(null)
+const loading = ref(false)
+const error = ref('')
+let activeRequest = null
+
+const searchPlaceholder = computed(() => {
+  if (selectedCategory.value === 'video') return '输入 BV 号查询视频'
+  return '搜索数据'
+})
+
+const emptyText = computed(() => {
+  if (selectedCategory.value === 'video') return '输入 BV 号后查询视频信息'
+  return '暂无数据'
+})
+
+const columns = computed(() => {
+  if (selectedCategory.value !== 'video') return []
+  return [
+    { key: 'field', label: '字段', width: '120px' },
+    { key: 'value', label: '内容' },
+  ]
+})
+
+const rows = computed(() => {
+  if (!video.value) return []
+  // 单视频按字段逐行展示，避免全部字段横向铺开。
+  return Object.entries(video.value).map(([key, value]) => ({
+    field: VIDEO_FIELD_LABELS[key] || key,
+    value,
+  }))
+})
+
+function cancelVideoRequest() {
+  if (activeRequest) {
+    activeRequest.abort()
+    activeRequest = null
+  }
+  loading.value = false
+}
+
+// 切换类型时清空单视频查询结果，并取消旧请求，避免结果出现在其他类型下。
+watch(selectedCategory, () => {
+  cancelVideoRequest()
+  video.value = null
+  error.value = ''
+  searchQuery.value = ''
+})
+onBeforeUnmount(cancelVideoRequest)
+
+async function searchVideo() {
+  if (selectedCategory.value !== 'video' || loading.value) return
+
+  video.value = null
+  error.value = ''
+  if (!searchQuery.value.trim()) {
+    error.value = '请输入视频 BV 号'
+    return
+  }
+
+  const request = new AbortController()
+  activeRequest = request
+  loading.value = true
+  try {
+    const data = await getVideo(searchQuery.value, { signal: request.signal })
+    if (activeRequest !== request) return
+    video.value = data
+  } catch (err) {
+    if (request.signal.aborted) return
+    error.value = err.message || '查询视频失败'
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = null
+      loading.value = false
+    }
+  }
+}
 </script>
 
 <template>
@@ -35,30 +113,31 @@ const columns = ref([])
         </button>
       </nav>
 
-      <label class="data-search">
+      <form class="data-search" role="search" @submit.prevent="searchVideo">
         <Search :size="16" aria-hidden="true" />
-        <span class="sr-only">搜索数据</span>
-        <input v-model="searchQuery" type="search" placeholder="搜索数据" />
-      </label>
+        <label class="sr-only" for="overview-search">{{ searchPlaceholder }}</label>
+        <input
+          id="overview-search"
+          v-model="searchQuery"
+          type="search"
+          :placeholder="searchPlaceholder"
+          :disabled="loading"
+        />
+        <button v-if="selectedCategory === 'video'" type="submit" :disabled="loading">
+          查询
+        </button>
+      </form>
     </div>
 
-    <div class="data-table-shell">
-      <div class="data-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th class="row-number">序号</th>
-              <th v-for="column in columns" :key="column">{{ column }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="empty-state" :colspan="columns.length + 1">暂无数据</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <DataTable
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :error="error"
+      :empty-text="emptyText"
+      :show-row-numbers="selectedCategory !== 'video'"
+      :fixed-layout="selectedCategory === 'video'"
+    />
   </section>
 </template>
 
@@ -77,7 +156,6 @@ const columns = ref([])
   display: flex;
   flex-direction: column;
   gap: 18px;
-  height: clamp(560px, calc(100vh - 170px), 860px);
   min-height: 0;
   color: var(--overview-text);
 }
@@ -146,6 +224,7 @@ const columns = ref([])
 }
 
 .data-search input {
+  flex: 1;
   width: 100%;
   min-width: 0;
   padding: 0;
@@ -154,68 +233,19 @@ const columns = ref([])
   outline: 0;
 }
 
-.data-table-shell {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--overview-panel);
-  border: 1px solid var(--overview-border);
-  border-radius: 8px;
+.data-search button {
+  flex: none;
+  padding: 3px 8px;
+  color: #a7395d;
+  background: var(--overview-accent-soft);
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
-.data-table-scroll {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-}
-
-table {
-  width: 100%;
-  min-width: max-content;
-  border-spacing: 0;
-  border-collapse: separate;
-}
-
-th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  min-width: 140px;
-  padding: 10px 14px;
-  color: var(--overview-muted);
-  text-align: left;
-  white-space: nowrap;
-  background: #f1f3f5;
-  border-bottom: 1px solid var(--overview-border-strong);
-  font-size: 11px;
-  font-weight: 650;
-}
-
-td {
-  padding: 11px 14px;
-  border-bottom: 1px solid #eef0f2;
-}
-
-th.row-number,
-td.row-number {
-  position: sticky;
-  left: 0;
-  min-width: 64px;
-  width: 64px;
-  text-align: right;
-}
-
-th.row-number {
-  z-index: 3;
-}
-
-.empty-state {
-  height: 280px;
-  color: var(--overview-faint);
-  text-align: center;
-  vertical-align: middle;
+.data-search button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .sr-only {
@@ -231,11 +261,6 @@ th.row-number {
 }
 
 @media (max-width: 760px) {
-  .overview {
-    height: auto;
-    min-height: calc(100vh - 230px);
-  }
-
   .overview-toolbar {
     align-items: stretch;
     flex-direction: column;
@@ -244,10 +269,6 @@ th.row-number {
   .data-search {
     flex-basis: 36px;
     width: 100%;
-  }
-
-  .data-table-shell {
-    min-height: 480px;
   }
 }
 </style>

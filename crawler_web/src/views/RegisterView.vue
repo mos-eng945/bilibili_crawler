@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Lock, User, UserPlus } from '@lucide/vue'
+import { UserPlus } from '@lucide/vue'
 
 import {
   ACCOUNT_MAX_LENGTH,
@@ -10,6 +10,8 @@ import {
   setSession,
 } from '@/auth'
 import { registerAccount } from '@/api'
+import AccountField from '@/components/auth/AccountField.vue'
+import PasswordField from '@/components/auth/PasswordField.vue'
 
 const router = useRouter()
 const account = ref('')
@@ -76,10 +78,11 @@ function errorFor(field) {
 async function handleSubmit() {
   submitted.value = true
 
+  if (loading.value) return
+  apiError.value = ''
   if (!isValid.value) return
 
   loading.value = true
-  apiError.value = ''
 
   try {
     const data = await registerAccount({
@@ -87,14 +90,19 @@ async function handleSubmit() {
       password: password.value,
       confirm_password: confirmation.value,
     })
-    setSession(data.token, true)
-    router.replace('/overview')
+    setSession(data.token, true, data.user)
+    await router.replace('/overview')
   } catch (err) {
     apiError.value = err.message || '注册失败'
   } finally {
     loading.value = false
   }
 }
+
+const submitText = computed(() => {
+  if (loading.value) return '注册中'
+  return '注册并进入'
+})
 </script>
 
 <template>
@@ -105,67 +113,43 @@ async function handleSubmit() {
       <p class="panel__description">注册后进入 Bilibili 数据分析台。</p>
 
       <form class="form" novalidate @submit.prevent="handleSubmit">
-        <div class="field">
-          <label class="field__label" for="register-account">账号</label>
-          <div class="field__box" :class="{ 'is-invalid': errorFor('account') }">
-            <User class="field__icon" :size="16" aria-hidden="true" />
-            <input
-              id="register-account"
-              v-model="account"
-              name="account"
-              type="text"
-              autocomplete="username"
-              placeholder="邮箱或用户名"
-              :aria-invalid="Boolean(errorFor('account'))"
-              @blur="blurred.account = true"
-            />
-          </div>
-          <p v-if="errorFor('account')" class="field__error">{{ errorFor('account') }}</p>
-        </div>
+        <AccountField
+          id="register-account"
+          v-model="account"
+          name="account"
+          placeholder="邮箱或用户名"
+          :error="errorFor('account')"
+          :disabled="loading"
+          @blur="blurred.account = true"
+        />
 
-        <div class="field">
-          <label class="field__label" for="register-password">密码</label>
-          <div class="field__box" :class="{ 'is-invalid': errorFor('password') }">
-            <Lock class="field__icon" :size="16" aria-hidden="true" />
-            <input
-              id="register-password"
-              v-model="password"
-              name="password"
-              type="password"
-              autocomplete="new-password"
-              placeholder="至少 8 位"
-              :aria-invalid="Boolean(errorFor('password'))"
-              @blur="blurred.password = true"
-            />
-          </div>
-          <p v-if="errorFor('password')" class="field__error">{{ errorFor('password') }}</p>
-        </div>
+        <PasswordField
+          id="register-password"
+          v-model="password"
+          autocomplete="new-password"
+          placeholder="至少 8 位"
+          :error="errorFor('password')"
+          :disabled="loading"
+          @blur="blurred.password = true"
+        />
 
-        <div class="field">
-          <label class="field__label" for="register-confirmation">确认密码</label>
-          <div class="field__box" :class="{ 'is-invalid': errorFor('confirmation') }">
-            <Lock class="field__icon" :size="16" aria-hidden="true" />
-            <input
-              id="register-confirmation"
-              v-model="confirmation"
-              name="confirmation"
-              type="password"
-              autocomplete="new-password"
-              placeholder="再次输入密码"
-              :aria-invalid="Boolean(errorFor('confirmation'))"
-              @blur="blurred.confirmation = true"
-            />
-          </div>
-          <p v-if="errorFor('confirmation')" class="field__error">
-            {{ errorFor('confirmation') }}
-          </p>
-        </div>
+        <PasswordField
+          id="register-confirmation"
+          v-model="confirmation"
+          name="confirmation"
+          label="确认密码"
+          autocomplete="new-password"
+          placeholder="再次输入密码"
+          :error="errorFor('confirmation')"
+          :disabled="loading"
+          @blur="blurred.confirmation = true"
+        />
 
         <p v-if="apiError" class="field__error">{{ apiError }}</p>
 
         <button class="submit" type="submit" :disabled="loading">
           <UserPlus :size="16" aria-hidden="true" />
-          <span>{{ loading ? '注册中' : '注册并进入' }}</span>
+          <span>{{ submitText }}</span>
         </button>
       </form>
 
@@ -218,63 +202,6 @@ async function handleSubmit() {
   gap: 16px;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field__label {
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.field__box {
-  display: flex;
-  align-items: center;
-  height: 40px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.field__box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.field__box.is-invalid {
-  border-color: var(--danger);
-}
-
-.field__icon {
-  flex: none;
-  margin-left: 12px;
-  color: var(--text-faint);
-}
-
-.field__box input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 10px;
-  background: transparent;
-  border: 0;
-  outline: none;
-}
-
-.field__box input::placeholder {
-  color: var(--text-faint);
-}
-
-.field__error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12px;
-}
-
 .submit {
   display: flex;
   align-items: center;
@@ -295,6 +222,8 @@ async function handleSubmit() {
 .submit:hover {
   background: var(--accent-strong);
 }
+
+.field__error { margin: 0; color: var(--danger); font-size: 12px; }
 
 .auth-switch {
   margin: 18px 0 0;

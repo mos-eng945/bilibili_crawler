@@ -1,0 +1,23 @@
+// 只为后端实际返回的字段提供中文列名，不补造业务数据。
+export const VIDEO_FIELD_LABELS = {
+  bvid: 'BV 号',
+  aid: 'AV 号',
+  title: '标题',
+  description: '简介',
+  mid: 'UP 主 MID',
+  up_name: 'UP 主',
+  published_at: '发布时间',
+  duration_seconds: '时长（秒）',
+  tid: '分区 ID',
+  partition_name: '分区',
+  cover_url: '封面地址',
+  view_count: '播放量',
+  like_count: '点赞数',
+  coin_count: '投币数',
+  favorite_count: '收藏数',
+  share_count: '分享数',
+  reply_count: '评论数',
+  danmaku_count: '弹幕数',
+  updated_at: '更新时间',
+  tags: '标签',
+}

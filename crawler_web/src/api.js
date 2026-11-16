@@ -1,3 +1,5 @@
+import { signOut, token as sessionToken } from '@/auth'
+
 // 开发环境默认使用同源 /api，由 Vite 代理转发到后端。
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -39,7 +41,12 @@ async function readResponseData(response) {
  * @param {*} response 
  * @returns 请求体,或报错message
  */
-async function parseResponse(response) {
+async function parseResponse(response, requestToken = '') {
+  // 只处理携带登录凭证的请求，登录时的账号密码错误不触发退出。
+  // 旧请求返回 401 时，也不能清除后来登录的新会话。
+  if (response.status === 401 && requestToken && sessionToken.value === requestToken) {
+    signOut()
+  }
   const data = await readResponseData(response)
 
   if (!response.ok) {
@@ -96,6 +103,24 @@ export async function loginAccount(payload) {
 export async function getProfile(token) {
   const response = await fetch(`${BASE_URL}/api/user/profile`, {
     headers: { Authorization: `Bearer ${token}` },
+  })
+  return parseResponse(response, token)
+}
+
+/**
+ * 按 BV 号查询视频详情，返回视频信息、UP 主名称和标签。
+ * @param {string} bvid 视频 BV 号
+ * @param {{ signal?: AbortSignal }} options 可选的请求取消信号
+ */
+export async function getVideo(bvid, options = {}) {
+  if (typeof bvid !== 'string' || !bvid.trim()) {
+    throw new Error('请输入视频 BV 号')
+  }
+
+  // BV 号作为一个路径参数编码，避免输入中的斜杠或问号改变请求地址。
+  const videoId = encodeURIComponent(bvid.trim())
+  const response = await fetch(`${BASE_URL}/api/videos/${videoId}`, {
+    signal: options.signal,
   })
   return parseResponse(response)
 }
