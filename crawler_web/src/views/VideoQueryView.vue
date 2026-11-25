@@ -1,0 +1,202 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { Search } from '@lucide/vue'
+import DataTable from '@/components/DataTable.vue'
+import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
+import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
+import { useVideoQuery } from '@/composables/useVideoQuery'
+
+const selectedType = ref('info')
+const searchQuery = ref('')
+const route = useRoute()
+
+const {
+  video,
+  records,
+  loading,
+  error,
+  queried,
+  hasMore,
+  reset,
+  queryVideo,
+  loadMore,
+} = useVideoQuery()
+
+const isVideoInfo = computed(() => selectedType.value === 'info')
+
+const typeLabel = computed(() => {
+  for (const item of VIDEO_TYPES) {
+    if (item.id === selectedType.value) {
+      return item.label
+    }
+  }
+  return ''
+})
+
+const searchPlaceholder = computed(() => {
+  return '输入 BV 号查询' + typeLabel.value
+})
+
+const emptyText = computed(() => {
+  if (queried.value) {
+    return '该视频暂无已收录的' + typeLabel.value
+  }
+  return '输入 BV 号后查询' + typeLabel.value
+})
+
+const columns = computed(() => {
+  if (isVideoInfo.value) {
+    return [
+      { key: 'field', label: '字段', width: '120px' },
+      { key: 'value', label: '内容' },
+    ]
+  }
+
+  const fieldLabels = RESOURCE_FIELDS[selectedType.value] || {}
+  return buildResourceColumns(records.value, fieldLabels)
+})
+
+const rows = computed(() => {
+  if (!isVideoInfo.value) {
+    return records.value
+  }
+
+  if (!video.value) {
+    return []
+  }
+
+  // 视频信息按“字段 / 内容”逐行展示；其他类型直接展示记录数组。
+  const fieldRows = []
+  for (const [key, value] of Object.entries(video.value)) {
+    const label = VIDEO_FIELD_LABELS[key] || key
+    fieldRows.push({
+      field: label,
+      value,
+    })
+  }
+
+  return fieldRows
+})
+
+// 根据返回记录中的字段生成表格列定义。
+function buildResourceColumns(resourceRecords, fieldLabels) {
+  const recordFields = new Set()
+
+  for (const record of resourceRecords) {
+    for (const field of Object.keys(record)) {
+      recordFields.add(field)
+    }
+  }
+
+  // 没有记录时展示默认表头，方便用户了解当前数据类型包含哪些列。
+  if (recordFields.size === 0) {
+    const defaultColumns = []
+    for (const [key, label] of Object.entries(fieldLabels)) {
+      defaultColumns.push({ key, label })
+    }
+    return defaultColumns
+  }
+
+  const resourceColumns = []
+
+  // 已知字段按配置顺序排列，只展示接口实际返回的字段。
+  for (const [key, label] of Object.entries(fieldLabels)) {
+    if (recordFields.has(key)) {
+      resourceColumns.push({
+        key,
+        label: label || key,
+      })
+    }
+  }
+
+  // 后端新增但前端尚未配置的字段追加在末尾，直接显示原字段名。
+  for (const key of recordFields) {
+    if (!(key in fieldLabels)) {
+      resourceColumns.push({
+        key,
+        label: key,
+      })
+    }
+  }
+
+  return resourceColumns
+}
+
+function searchVideo() {
+  return queryVideo(searchQuery.value, selectedType.value)
+}
+
+// 切换数据类型时清空上一次的查询结果和游标，保留输入框中的 BV 号。
+watch(selectedType, () => {
+  reset()
+})
+
+// 从视频列表或收藏跳转过来时，自动查询地址栏携带的 BV 号。
+watch(() => route.query.bvid, (bvid) => {
+  reset()
+  if (typeof bvid === 'string' && bvid.trim()) {
+    searchQuery.value = bvid.trim()
+    searchVideo()
+  }
+}, { immediate: true })
+</script>
+
+<template>
+  <section class="overview" aria-labelledby="video-query-title">
+    <header class="overview-header">
+      <RouterLink class="page-back" to="/overview">返回数据概览</RouterLink>
+      <h1 id="video-query-title">视频查询</h1>
+    </header>
+
+    <div class="overview-toolbar">
+      <nav class="category-tabs" aria-label="视频数据类型">
+        <button
+          v-for="type in VIDEO_TYPES"
+          :key="type.id"
+          type="button"
+          :class="{ 'is-active': selectedType === type.id }"
+          :aria-pressed="selectedType === type.id"
+          @click="selectedType = type.id"
+        >
+          {{ type.label }}
+        </button>
+      </nav>
+
+      <form class="data-search" role="search" @submit.prevent="searchVideo">
+        <Search :size="16" aria-hidden="true" />
+        <label class="sr-only" for="video-query-search">{{ searchPlaceholder }}</label>
+        <input
+          id="video-query-search"
+          v-model="searchQuery"
+          type="search"
+          :placeholder="searchPlaceholder"
+          :disabled="loading"
+        />
+        <button type="submit" :disabled="loading">
+          查询
+        </button>
+      </form>
+    </div>
+
+    <p v-if="error" class="query-error" role="alert">{{ error }}</p>
+    <p v-if="loading && rows.length" role="status">正在加载更多…</p>
+    <DataTable
+      :columns="columns"
+      :rows="rows"
+      :loading="loading && rows.length === 0"
+      :empty-text="emptyText"
+      :show-row-numbers="!isVideoInfo"
+      :fixed-layout="isVideoInfo"
+    />
+    <footer v-if="queried && !isVideoInfo" class="result-footer">
+      <span role="status">已加载 {{ records.length }} 条</span>
+      <button v-if="hasMore" type="button" :disabled="loading" @click="loadMore">
+        加载更多
+      </button>
+      <span v-else>已加载完毕</span>
+    </footer>
+  </section>
+</template>
+
+<style scoped src="@/assets/data-query.css"></style>

@@ -59,28 +59,37 @@ const errors = computed(() => {
 
   return result
 })
-/**
- * 计算注册表单是否有效
- * 如果有任何一个字段有错误，则返回 false，否则返回 true
- */
+
 const isValid = computed(() => {
-  if (errors.value.account) return false
-  if (errors.value.password) return false
-  if (errors.value.confirmation) return false
+  if (errors.value.account) {
+    return false
+  }
+  if (errors.value.password) {
+    return false
+  }
+  if (errors.value.confirmation) {
+    return false
+  }
   return true
 })
 
 function errorFor(field) {
-  if (!blurred.value[field] && !submitted.value) return ''
+  if (!blurred.value[field] && !submitted.value) {
+    return ''
+  }
   return errors.value[field]
 }
 
 async function handleSubmit() {
   submitted.value = true
 
-  if (loading.value) return
+  if (loading.value) {
+    return
+  }
   apiError.value = ''
-  if (!isValid.value) return
+  if (!isValid.value) {
+    return
+  }
 
   loading.value = true
 
@@ -100,7 +109,9 @@ async function handleSubmit() {
 }
 
 const submitText = computed(() => {
-  if (loading.value) return '注册中'
+  if (loading.value) {
+    return '注册中'
+  }
   return '注册并进入'
 })
 </script>
@@ -223,7 +234,11 @@ const submitText = computed(() => {
   background: var(--accent-strong);
 }
 
-.field__error { margin: 0; color: var(--danger); font-size: 12px; }
+.field__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
 
 .auth-switch {
   margin: 18px 0 0;

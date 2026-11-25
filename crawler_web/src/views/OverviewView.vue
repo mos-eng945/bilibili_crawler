@@ -1,96 +1,315 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
-import { getVideo } from '@/api'
+import { getCategories, getUpVideos, getVideos, recommendVideos } from '@/api'
+import { token } from '@/auth'
 import DataTable from '@/components/DataTable.vue'
-import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
+import VideoLinks from '@/components/VideoLinks.vue'
+import { VIDEO_LIST_COLUMNS } from '@/config/videoListColumns'
 
+const PAGE_SIZE = 20
 const categories = [
   { id: 'all', label: '全部' },
   { id: 'hot', label: '热搜' },
-  { id: 'search', label: '搜索' },
+  { id: 'search', label: '推荐' },
   { id: 'up', label: 'UP 主' },
-  { id: 'video', label: '视频' },
 ]
 
+// 筛选表单状态
 const selectedCategory = ref('all')
 const searchQuery = ref('')
-const video = ref(null)
+const categoryId = ref('')
+const sortBy = ref('score')
+const page = ref(1)
+const appliedFilters = ref(null)
+
+// 视频列表查询结果状态
+const rows = ref([])
+const hasResult = ref(false)
+const totalCount = ref(null)
+const hasMore = ref(false)
+const upName = ref('')
+const recommendedCategoryName = ref('')
 const loading = ref(false)
 const error = ref('')
-let activeRequest = null
+
+// 学习方向下拉框状态
+const learningCategories = ref([])
+const categoriesLoading = ref(false)
+const categoryError = ref('')
+
+let videoRequest = null
+let categoryRequest = null
 
 const searchPlaceholder = computed(() => {
-  if (selectedCategory.value === 'video') return '输入 BV 号查询视频'
-  return '搜索数据'
+  if (selectedCategory.value === 'up') {
+    return '输入 UP 主 MID'
+  }
+  return '输入学习关键词获取推荐'
 })
 
-const emptyText = computed(() => {
-  if (selectedCategory.value === 'video') return '输入 BV 号后查询视频信息'
-  return '暂无数据'
-})
-
+// 各列表接口返回字段不同，只保留当前类型实际提供的列。
 const columns = computed(() => {
-  if (selectedCategory.value !== 'video') return []
-  return [
-    { key: 'field', label: '字段', width: '120px' },
-    { key: 'value', label: '内容' },
-  ]
-})
+  const visibleColumns = []
 
-const rows = computed(() => {
-  if (!video.value) return []
-  // 单视频按字段逐行展示，避免全部字段横向铺开。
-  return Object.entries(video.value).map(([key, value]) => ({
-    field: VIDEO_FIELD_LABELS[key] || key,
-    value,
-  }))
+  for (const column of VIDEO_LIST_COLUMNS) {
+    if (selectedCategory.value === 'search' && column.key === 'view_count') {
+      continue
+    }
+    if (selectedCategory.value === 'up' && column.key === 'up_name') {
+      continue
+    }
+    visibleColumns.push(column)
+  }
+
+  return visibleColumns
 })
 
 function cancelVideoRequest() {
-  if (activeRequest) {
-    activeRequest.abort()
-    activeRequest = null
+  if (videoRequest) {
+    videoRequest.abort()
+    videoRequest = null
   }
-  loading.value = false
 }
 
-// 切换类型时清空单视频查询结果，并取消旧请求，避免结果出现在其他类型下。
-watch(selectedCategory, () => {
+function cancelCategoryRequest() {
+  if (categoryRequest) {
+    categoryRequest.abort()
+    categoryRequest = null
+  }
+}
+
+function resetVideoResult() {
   cancelVideoRequest()
-  video.value = null
+  loading.value = false
   error.value = ''
-  searchQuery.value = ''
-})
-onBeforeUnmount(cancelVideoRequest)
+  rows.value = []
+  hasResult.value = false
+  totalCount.value = null
+  hasMore.value = false
+  upName.value = ''
+  recommendedCategoryName.value = ''
+}
 
-async function searchVideo() {
-  if (selectedCategory.value !== 'video' || loading.value) return
-
-  video.value = null
-  error.value = ''
-  if (!searchQuery.value.trim()) {
-    error.value = '请输入视频 BV 号'
+// 加载顶部的学习方向下拉选项。
+async function loadCategories() {
+  if (categoriesLoading.value) {
     return
   }
 
+  cancelCategoryRequest()
   const request = new AbortController()
-  activeRequest = request
-  loading.value = true
+  categoryRequest = request
+  categoriesLoading.value = true
+  categoryError.value = ''
+
   try {
-    const data = await getVideo(searchQuery.value, { signal: request.signal })
-    if (activeRequest !== request) return
-    video.value = data
+    const result = await getCategories({ signal: request.signal })
+    if (categoryRequest !== request) {
+      return
+    }
+
+    if (Array.isArray(result.categories)) {
+      learningCategories.value = result.categories
+    } else {
+      learningCategories.value = []
+    }
   } catch (err) {
-    if (request.signal.aborted) return
-    error.value = err.message || '查询视频失败'
+    if (categoryRequest === request && !request.signal.aborted) {
+      categoryError.value = err.message || '加载失败，请重试'
+    }
   } finally {
-    if (activeRequest === request) {
-      activeRequest = null
+    if (categoryRequest === request) {
+      categoryRequest = null
+      categoriesLoading.value = false
+    }
+  }
+}
+
+// 根据筛选类型请求对应接口，并整理成页面状态所需的数据。
+async function fetchByFilters(filters, signal) {
+  if (filters.type === 'all') {
+    const result = await getVideos({
+      category_id: filters.categoryId,
+      sort_by: filters.sortBy,
+      page: filters.page,
+      page_size: PAGE_SIZE,
+    }, { signal })
+
+    let videoList = []
+    if (Array.isArray(result.videos)) {
+      videoList = result.videos
+    }
+    return {
+      items: videoList,
+      total: result.total,
+      hasMore: filters.page * PAGE_SIZE < result.total,
+      upName: '',
+      categoryName: '',
+    }
+  }
+
+  if (filters.type === 'up') {
+    const result = await getUpVideos(filters.text, { signal })
+    let videoList = []
+    if (Array.isArray(result.videos)) {
+      videoList = result.videos
+    }
+
+    return {
+      items: videoList,
+      total: videoList.length,
+      hasMore: false,
+      upName: result.up_name || '',
+      categoryName: '',
+    }
+  }
+
+  if (filters.type === 'search') {
+    let selectedCategoryId = null
+    if (filters.categoryId) {
+      selectedCategoryId = filters.categoryId
+    }
+
+    const result = await recommendVideos({
+      query: filters.text,
+      category_id: selectedCategoryId,
+      page: filters.page,
+      limit: PAGE_SIZE,
+      filters: { sort_by: filters.sortBy },
+    }, {
+      signal,
+      token: token.value,
+    })
+
+    let recommendationList = []
+    if (Array.isArray(result.recommendations)) {
+      recommendationList = result.recommendations
+    }
+
+    let matchedName = ''
+    if (result.category && result.category.name) {
+      matchedName = result.category.name
+    }
+
+    // 推荐接口没有总数，当前页满一页时才允许继续翻页。
+    return {
+      items: recommendationList,
+      total: null,
+      hasMore: recommendationList.length === PAGE_SIZE,
+      upName: '',
+      categoryName: matchedName,
+    }
+  }
+
+  throw new Error('当前数据类型暂不可查询')
+}
+
+function applyQueryResult(parsed) {
+  rows.value = parsed.items
+  totalCount.value = parsed.total
+  hasMore.value = parsed.hasMore
+  upName.value = parsed.upName
+  recommendedCategoryName.value = parsed.categoryName
+  hasResult.value = true
+}
+
+// 执行一次视频列表请求，返回是否请求成功。
+async function executeVideoQuery(filters) {
+  const request = new AbortController()
+  videoRequest = request
+  loading.value = true
+  error.value = ''
+
+  try {
+    const parsed = await fetchByFilters(filters, request.signal)
+    if (videoRequest !== request) {
+      return false
+    }
+
+    applyQueryResult(parsed)
+    return true
+  } catch (err) {
+    if (videoRequest === request && !request.signal.aborted) {
+      error.value = err.message || '加载失败，请重试'
+    }
+    return false
+  } finally {
+    if (videoRequest === request) {
+      videoRequest = null
       loading.value = false
     }
   }
 }
+
+async function searchVideos() {
+  if (loading.value || selectedCategory.value === 'hot') {
+    return
+  }
+
+  resetVideoResult()
+  appliedFilters.value = null
+  page.value = 1
+
+  const filters = {
+    type: selectedCategory.value,
+    text: searchQuery.value.trim(),
+    categoryId: categoryId.value,
+    sortBy: sortBy.value,
+    page: 1,
+  }
+
+  if (filters.type !== 'all' && !filters.text) {
+    error.value = searchPlaceholder.value
+    return
+  }
+
+  const succeeded = await executeVideoQuery(filters)
+  if (succeeded) {
+    appliedFilters.value = filters
+  }
+}
+
+async function changePage(nextPage) {
+  if (loading.value || !appliedFilters.value || nextPage < 1) {
+    return
+  }
+
+  // 翻页复用上次成功查询的筛选条件，失败时保留当前页结果。
+  const filters = {
+    type: appliedFilters.value.type,
+    text: appliedFilters.value.text,
+    categoryId: appliedFilters.value.categoryId,
+    sortBy: appliedFilters.value.sortBy,
+    page: nextPage,
+  }
+
+  const succeeded = await executeVideoQuery(filters)
+  if (succeeded) {
+    page.value = nextPage
+    appliedFilters.value = filters
+  }
+}
+
+watch(selectedCategory, () => {
+  resetVideoResult()
+  appliedFilters.value = null
+  page.value = 1
+
+  if (selectedCategory.value === 'all') {
+    searchVideos()
+  }
+})
+
+onMounted(() => {
+  loadCategories()
+  searchVideos()
+})
+
+onBeforeUnmount(() => {
+  cancelVideoRequest()
+  cancelCategoryRequest()
+})
 </script>
 
 <template>
@@ -99,176 +318,83 @@ async function searchVideo() {
       <h1 id="overview-title">数据概览</h1>
     </header>
 
-    <div class="overview-toolbar">
-      <nav class="category-tabs" aria-label="数据类型">
-        <button
-          v-for="category in categories"
-          :key="category.id"
-          type="button"
-          :class="{ 'is-active': selectedCategory === category.id }"
-          :aria-pressed="selectedCategory === category.id"
-          @click="selectedCategory = category.id"
-        >
-          {{ category.label }}
-        </button>
-      </nav>
+    <nav class="category-tabs" aria-label="数据类型">
+      <button
+        v-for="category in categories"
+        :key="category.id"
+        type="button"
+        :class="{ 'is-active': selectedCategory === category.id }"
+        :aria-pressed="selectedCategory === category.id"
+        @click="selectedCategory = category.id"
+      >
+        {{ category.label }}
+      </button>
+      <RouterLink to="/video">视频</RouterLink>
+    </nav>
 
-      <form class="data-search" role="search" @submit.prevent="searchVideo">
-        <Search :size="16" aria-hidden="true" />
-        <label class="sr-only" for="overview-search">{{ searchPlaceholder }}</label>
-        <input
-          id="overview-search"
-          v-model="searchQuery"
-          type="search"
-          :placeholder="searchPlaceholder"
-          :disabled="loading"
-        />
-        <button v-if="selectedCategory === 'video'" type="submit" :disabled="loading">
-          查询
-        </button>
+    <p v-if="selectedCategory === 'hot'" class="query-note">暂未提供热搜数据。</p>
+    <template v-else>
+      <form class="overview-toolbar query-controls" role="search" @submit.prevent="searchVideos">
+        <template v-if="selectedCategory !== 'up'">
+          <label for="learning-category">学习方向</label>
+          <select id="learning-category" v-model="categoryId" :disabled="loading || categoriesLoading">
+            <option value="">全部方向</option>
+            <option v-for="category in learningCategories" :key="category.id" :value="category.id">
+              {{ category.name }}
+            </option>
+          </select>
+          <label for="video-sort">排序</label>
+          <select id="video-sort" v-model="sortBy" :disabled="loading">
+            <option value="score">评分</option>
+            <option value="view">播放量</option>
+            <option value="time">发布时间</option>
+          </select>
+        </template>
+
+        <div v-if="selectedCategory !== 'all'" class="data-search">
+          <Search :size="16" aria-hidden="true" />
+          <label class="sr-only" for="overview-search">{{ searchPlaceholder }}</label>
+          <input
+            id="overview-search"
+            v-model="searchQuery"
+            type="search"
+            :placeholder="searchPlaceholder"
+            :disabled="loading"
+          />
+        </div>
+        <button class="query-button" type="submit" :disabled="loading">查询</button>
       </form>
-    </div>
 
-    <DataTable
-      :columns="columns"
-      :rows="rows"
-      :loading="loading"
-      :error="error"
-      :empty-text="emptyText"
-      :show-row-numbers="selectedCategory !== 'video'"
-      :fixed-layout="selectedCategory === 'video'"
-    />
+      <p v-if="categoryError && selectedCategory !== 'up'" class="query-error" role="alert">
+        分类加载失败：{{ categoryError }}
+        <button class="query-button" type="button" :disabled="categoriesLoading" @click="loadCategories">
+          重试
+        </button>
+      </p>
+      <p v-if="error" class="query-error" role="alert">{{ error }}</p>
+      <p v-if="upName" class="query-note">UP 主：{{ upName }}</p>
+      <p v-if="recommendedCategoryName" class="query-note">推荐方向：{{ recommendedCategoryName }}</p>
+
+      <DataTable :columns="columns" :rows="rows" :loading="loading" empty-text="暂无查询结果">
+        <template #cell-actions="{ row }">
+          <VideoLinks :bvid="row.bvid" />
+        </template>
+      </DataTable>
+
+      <footer v-if="hasResult" class="result-footer">
+        <span v-if="totalCount !== null && totalCount !== undefined" role="status">共 {{ totalCount }} 条</span>
+        <template v-if="selectedCategory !== 'up'">
+          <button type="button" :disabled="loading || page === 1" @click="changePage(page - 1)">
+            上一页
+          </button>
+          <span>第 {{ page }} 页</span>
+          <button type="button" :disabled="loading || !hasMore" @click="changePage(page + 1)">
+            下一页
+          </button>
+        </template>
+      </footer>
+    </template>
   </section>
 </template>
 
-<style scoped>
-.overview {
-  --overview-border: #e3e5e9;
-  --overview-border-strong: #d0d5dc;
-  --overview-panel: #ffffff;
-  --overview-surface: #f8f9fa;
-  --overview-text: #1b1d22;
-  --overview-muted: #626771;
-  --overview-faint: #949aa3;
-  --overview-accent: #fb7299;
-  --overview-accent-soft: #fdeef4;
-
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-height: 0;
-  color: var(--overview-text);
-}
-
-.overview-header h1 {
-  margin: 0;
-  font-size: 28px;
-  line-height: 1.2;
-}
-
-.overview-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  min-height: 48px;
-  padding: 8px;
-  background: var(--overview-panel);
-  border: 1px solid var(--overview-border);
-  border-radius: 8px;
-}
-
-.category-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.category-tabs button {
-  height: 32px;
-  padding: 0 12px;
-  color: var(--overview-muted);
-  background: transparent;
-  border: 0;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.category-tabs button:hover {
-  color: var(--overview-text);
-  background: var(--overview-surface);
-}
-
-.category-tabs button.is-active {
-  color: #a7395d;
-  background: var(--overview-accent-soft);
-}
-
-.data-search {
-  display: flex;
-  flex: 0 1 300px;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  min-width: 180px;
-  padding: 0 11px;
-  color: var(--overview-faint);
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 6px;
-}
-
-.data-search:focus-within {
-  border-color: var(--overview-accent);
-  box-shadow: 0 0 0 2px rgba(251, 114, 153, 0.12);
-}
-
-.data-search input {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  outline: 0;
-}
-
-.data-search button {
-  flex: none;
-  padding: 3px 8px;
-  color: #a7395d;
-  background: var(--overview-accent-soft);
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.data-search button:disabled {
-  cursor: wait;
-  opacity: 0.6;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-@media (max-width: 760px) {
-  .overview-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .data-search {
-    flex-basis: 36px;
-    width: 100%;
-  }
-}
-</style>
+<style scoped src="@/assets/data-query.css"></style>

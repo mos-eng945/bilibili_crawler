@@ -14,19 +14,29 @@ const props = defineProps({
 
 const columnCount = computed(() => {
   const count = Math.max(props.columns.length, 1)
-  if (props.showRowNumbers) return count + 1
+  if (props.showRowNumbers) {
+    return count + 1
+  }
   return count
 })
 
 const statusText = computed(() => {
-  if (props.loading) return '加载中…'
+  if (props.loading) {
+    return '加载中…'
+  }
   return props.emptyText
 })
 
 function formatValue(value) {
-  if (value === null || value === undefined || value === '') return '—'
-  if (Array.isArray(value)) return value.join('、')
-  if (typeof value === 'object') return JSON.stringify(value)
+  if (value === null || value === undefined || value === '') {
+    return '—'
+  }
+  if (Array.isArray(value)) {
+    return value.join('、')
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
   return String(value)
 }
 </script>
@@ -56,7 +66,9 @@ function formatValue(value) {
           <tr v-for="(row, index) in rows" v-else :key="index">
             <td v-if="showRowNumbers" class="row-number">{{ index + 1 }}</td>
             <td v-for="column in columns" :key="column.key" class="data-cell">
-              {{ formatValue(row[column.key]) }}
+              <slot :name="'cell-' + column.key" :row="row" :value="row[column.key]">
+                {{ formatValue(row[column.key]) }}
+              </slot>
             </td>
           </tr>
         </tbody>
@@ -140,7 +152,6 @@ th.row-number {
   text-align: center;
   vertical-align: middle;
 }
-
 
 td.row-number {
   background: var(--overview-panel);

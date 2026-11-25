@@ -16,13 +16,20 @@ const props = defineProps({
   revealable: { type: Boolean, default: false },
 })
 defineEmits(['blur'])
+
 const revealed = ref(false)
+
 const inputType = computed(() => {
-  if (props.revealable && revealed.value) return 'text'
+  if (props.revealable && revealed.value) {
+    return 'text'
+  }
   return props.type
 })
+
 const toggleText = computed(() => {
-  if (revealed.value) return '隐藏密码'
+  if (revealed.value) {
+    return '隐藏密码'
+  }
   return '显示密码'
 })
 </script>
@@ -31,16 +38,30 @@ const toggleText = computed(() => {
   <div class="field">
     <label class="field__label" :for="id">{{ label }}</label>
     <div class="field__box" :class="{ 'is-invalid': error }">
-      <span class="field__icon"><slot name="icon" /></span>
+      <span class="field__icon">
+        <slot name="icon" />
+      </span>
       <input
-        :id="id" v-model="model" :name="name" :type="inputType"
-        :autocomplete="autocomplete" :placeholder="placeholder" :disabled="disabled"
-        :aria-invalid="Boolean(error)" :aria-describedby="`${id}-error`"
+        :id="id"
+        v-model="model"
+        :name="name"
+        :type="inputType"
+        :autocomplete="autocomplete"
+        :placeholder="placeholder"
+        :disabled="disabled"
+        :aria-invalid="Boolean(error)"
+        :aria-describedby="`${id}-error`"
         @blur="$emit('blur')"
       />
-      <button v-if="revealable" class="field__toggle" type="button"
-        :aria-label="toggleText" :title="toggleText" :disabled="disabled"
-        @click="revealed = !revealed">
+      <button
+        v-if="revealable"
+        class="field__toggle"
+        type="button"
+        :aria-label="toggleText"
+        :title="toggleText"
+        :disabled="disabled"
+        @click="revealed = !revealed"
+      >
         <EyeOff v-if="revealed" :size="16" aria-hidden="true" />
         <Eye v-else :size="16" aria-hidden="true" />
       </button>

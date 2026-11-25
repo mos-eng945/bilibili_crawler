@@ -53,6 +53,7 @@ defineProps({
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
   border-radius: 6px;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;

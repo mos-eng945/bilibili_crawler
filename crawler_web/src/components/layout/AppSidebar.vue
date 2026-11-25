@@ -15,16 +15,24 @@ const emit = defineEmits(['resize-state-change'])
 
 function readSidebarWidth() {
   const storedValue = localStorage.getItem(SIDEBAR_WIDTH_KEY)
-  if (storedValue === null) return DEFAULT_SIDEBAR_WIDTH
+  if (storedValue === null) {
+    return DEFAULT_SIDEBAR_WIDTH
+  }
 
   const storedWidth = Number(storedValue)
-  if (!Number.isFinite(storedWidth)) return DEFAULT_SIDEBAR_WIDTH
+  if (!Number.isFinite(storedWidth)) {
+    return DEFAULT_SIDEBAR_WIDTH
+  }
   return clampSidebarWidth(storedWidth)
 }
 
 function clampSidebarWidth(value) {
-  if (value < ICON_MIN_WIDTH) return ICON_MIN_WIDTH
-  if (value > MAX_SIDEBAR_WIDTH) return MAX_SIDEBAR_WIDTH
+  if (value < ICON_MIN_WIDTH) {
+    return ICON_MIN_WIDTH
+  }
+  if (value > MAX_SIDEBAR_WIDTH) {
+    return MAX_SIDEBAR_WIDTH
+  }
   return value
 }
 
@@ -85,7 +93,9 @@ function startSidebarResize(event) {
 }
 
 function handleSidebarResizeKeydown(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+    return
+  }
   event.preventDefault()
 
   let delta = KEYBOARD_RESIZE_STEP
@@ -187,6 +197,7 @@ onBeforeUnmount(() => {
     top: 58px;
     z-index: 15;
     display: flex;
+    flex-direction: row;
     align-items: center;
     width: 100%;
     height: auto;

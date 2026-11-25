@@ -17,6 +17,7 @@ const blurred = ref({ username: false, password: false }) // 记录字段是否�
 const submitted = ref(false)
 const route = useRoute()
 const router = useRouter()
+
 /**
  * 计算错误信息
  * 1. 用户名和密码都不能为空
@@ -46,19 +47,28 @@ const errors = computed(() => {
   return validationErrors
 })
 
-const isValid = computed(() => !errors.value.usernameError && !errors.value.passwordError) // 登录有效 没有错误的username和password
+const isValid = computed(() => {
+  if (errors.value.usernameError || errors.value.passwordError) {
+    return false
+  }
+
+  return true
+})
 
 const submitText = computed(() => {
-  if (loading.value) return '登录中'
+  if (loading.value) {
+    return '登录中'
+  }
   return '登录'
 })
 
 /**
- * 字段先被离开或提交过一次才报错，避免用户刚点进来就看到一片红
- * 返回当前字段的错误信息,如果没有错误则返回空字符串
+ * 字段失焦或提交表单后才显示校验错误，避免刚进入页面就提示错误。
  */
 function errorFor(field) {
-  if (!blurred.value[field] && !submitted.value) return ''
+  if (!blurred.value[field] && !submitted.value) {
+    return ''
+  }
   if (field === 'username') {
     return errors.value.usernameError
   }
@@ -67,15 +77,17 @@ function errorFor(field) {
   }
   return ''
 }
-/**
- * 处理表单提交
- */
+
 async function handleSubmit() {
   submitted.value = true
 
-  if (loading.value) return
+  if (loading.value) {
+    return
+  }
   error.value = ''
-  if (!isValid.value) return
+  if (!isValid.value) {
+    return
+  }
 
   loading.value = true
 
@@ -87,11 +99,7 @@ async function handleSubmit() {
     setSession(data.token, remember.value, data.user)
 
     const redirect = route.query.redirect
-    if (
-      typeof redirect === 'string'
-      && redirect.startsWith('/')
-      && !redirect.startsWith('//')
-    ) {
+    if (isInternalRedirect(redirect)) {
       await router.replace(redirect)
       return
     }
@@ -102,6 +110,15 @@ async function handleSubmit() {
   } finally {
     loading.value = false
   }
+}
+
+// 仅允许站内路径，避免登录后跳转到外部网站。
+function isInternalRedirect(path) {
+  if (typeof path !== 'string') {
+    return false
+  }
+
+  return path.startsWith('/') && !path.startsWith('//')
 }
 </script>
 

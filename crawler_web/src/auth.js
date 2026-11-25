@@ -7,12 +7,12 @@ export const ACCOUNT_MAX_LENGTH = 20
 export const PASSWORD_MIN_LENGTH = 8
 export const PASSWORD_MAX_LENGTH = 64
 
-/**
- * 获得token
- */
+// 读取缓存用户信息；格式损坏时清理缓存，避免影响页面启动。
 function readStoredUser(storage) {
   const storedUser = storage.getItem(USER_KEY)
-  if (!storedUser) return null
+  if (!storedUser) {
+    return null
+  }
 
   try {
     return JSON.parse(storedUser)
@@ -49,12 +49,10 @@ const initialSession = readSession()
 
 export const token = ref(initialSession.token)
 export const currentUser = ref(initialSession.user)
-/**是否已认证 */
+// 仅表示前端会话状态，实际身份和权限由后端校验。
 export const authenticated = ref(Boolean(token.value))
 
-/** 
- * 设置会话,remember为true时,token存储在localStorage,否则存储在sessionStorage
- */
+// 记住登录时持久保存，否则只在当前浏览器会话中保存。
 export function setSession(tokenValue, remember, user = null) {
   const normalizedToken = String(tokenValue || '').trim()
   if (!normalizedToken) {
@@ -89,11 +87,22 @@ export function setSession(tokenValue, remember, user = null) {
     sessionStorage.removeItem(USER_KEY)
   }
 }
+// 更新用户资料时保持原来的登录存储方式，并忽略旧会话返回的资料。
+export function updateSessionUser(user, requestToken) {
+  if (!requestToken || token.value !== requestToken) {
+    return
+  }
 
+  currentUser.value = user
 
+  if (localStorage.getItem(TOKEN_KEY) === requestToken) {
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+  } else if (sessionStorage.getItem(TOKEN_KEY) === requestToken) {
+    sessionStorage.setItem(USER_KEY, JSON.stringify(user))
+  }
+}
 
-
-/**登出将auth状态重置,并清除存储的token */
+// 退出时同时清理两种存储中的凭证和用户信息。
 export function signOut() {
   token.value = ''
   currentUser.value = null
