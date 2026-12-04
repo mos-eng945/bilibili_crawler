@@ -1,0 +1,94 @@
+import { buildQuery, encodeBvid, requestApi } from './client'
+
+export async function getCategories(options = {}) {
+  return requestApi('/api/categories', { signal: options.signal })
+}
+
+// filters 使用后端字段名：category_id、page、page_size、sort_by。
+export async function getVideos(filters = {}, options = {}) {
+  const query = buildQuery({
+    category_id: filters.category_id,
+    page: filters.page,
+    page_size: filters.page_size,
+    sort_by: filters.sort_by,
+  })
+
+  return requestApi(`/api/videos${query}`, { signal: options.signal })
+}
+
+// MID 可以传入数字或数字字符串；字符串可避免大整数精度丢失。
+export async function getUpVideos(mid, options = {}) {
+  if (typeof mid === 'number' && !Number.isSafeInteger(mid)) {
+    throw new Error('请输入有效的 UP 主 MID；大整数请使用字符串')
+  }
+
+  let upId = ''
+  if (mid !== undefined && mid !== null) {
+    upId = String(mid).trim()
+  }
+
+  if (!/^\d+$/.test(upId)) {
+    throw new Error('请输入有效的 UP 主 MID')
+  }
+
+  return requestApi(`/api/up/${upId}/videos`, { signal: options.signal })
+}
+
+// payload 支持 query、category_id、limit、page、weights 和 filters。
+// 默认匿名查询；显式传入 options.token 时，后端会记录该用户的搜索历史。
+export async function recommendVideos(payload, options = {}) {
+  return requestApi('/api/recommend', {
+    method: 'POST',
+    body: payload,
+    token: options.token,
+    signal: options.signal,
+  })
+}
+
+// 按 BV 号查询视频详情，返回视频信息、UP 主名称和标签。
+export async function getVideo(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}`, {
+    signal: options.signal,
+  })
+}
+
+export async function getVideoComments(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  let cursor = 0
+  if (options.cursor !== undefined && options.cursor !== null) {
+    cursor = options.cursor
+  }
+
+  const query = buildQuery({ cursor, limit: 20 })
+  return requestApi(`/api/videos/${videoId}/comments${query}`, {
+    signal: options.signal,
+  })
+}
+
+export async function getVideoDanmaku(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  let cursor = 0
+  if (options.cursor !== undefined && options.cursor !== null) {
+    cursor = options.cursor
+  }
+
+  const query = buildQuery({ cursor, limit: 50 })
+  return requestApi(`/api/videos/${videoId}/danmaku${query}`, {
+    signal: options.signal,
+  })
+}
+
+export async function getVideoSubtitles(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/subtitles`, {
+    signal: options.signal,
+  })
+}
+
+export async function getVideoAnalysis(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/analysis`, {
+    signal: options.signal,
+  })
+}

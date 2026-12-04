@@ -54,31 +54,32 @@ defineProps({
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  border-radius: 6px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .action-button--primary {
   color: #ffffff;
-  background: var(--index-accent);
-  border: 1px solid var(--index-accent);
+  background: var(--accent-gradient);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-accent);
 }
 
 .action-button--primary:hover {
-  background: var(--index-accent-strong);
-  border-color: var(--index-accent-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px -4px rgba(225, 77, 121, 0.5);
 }
 
 .action-button--secondary {
   color: var(--index-text);
   background: var(--index-surface);
-  border: 1px solid var(--index-border);
+  border: 1px solid var(--index-border-strong);
 }
 
 .action-button--secondary:hover {
   background: var(--index-surface-hover);
-  border-color: var(--index-border-strong);
+  border-color: var(--border-hover);
 }
 
 .data-actions.is-icon-only {

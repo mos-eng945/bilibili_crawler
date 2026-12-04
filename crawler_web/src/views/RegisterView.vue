@@ -178,27 +178,48 @@ const submitText = computed(() => {
   place-items: center;
   min-height: 100%;
   padding: 40px 20px;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 18% 15%, rgba(251, 114, 153, 0.16), transparent 42%),
+    radial-gradient(circle at 84% 85%, rgba(0, 174, 236, 0.14), transparent 44%),
+    radial-gradient(rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
 }
 
 .panel {
+  position: relative;
   width: 100%;
-  max-width: 400px;
-  padding: 32px 28px 26px;
-  background: var(--surface);
+  max-width: 416px;
+  padding: 38px 34px 30px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-panel);
+}
+
+.panel::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: var(--brand-stripe);
+  content: '';
 }
 
 .panel__mark {
   display: block;
+  filter: drop-shadow(0 6px 14px rgba(251, 114, 153, 0.3));
 }
 
 .panel__title {
-  margin: 14px 0 0;
+  margin: 16px 0 0;
   color: var(--text-strong);
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .panel__description {
@@ -218,20 +239,22 @@ const submitText = computed(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 42px;
+  height: 44px;
   margin-top: 2px;
   color: #ffffff;
-  background: var(--accent);
+  background: var(--accent-gradient);
   border: 1px solid transparent;
   border-radius: var(--radius);
   font-size: 14px;
   font-weight: 600;
+  box-shadow: var(--shadow-accent);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
 
-.submit:hover {
-  background: var(--accent-strong);
+.submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgba(225, 77, 121, 0.54);
 }
 
 .field__error {

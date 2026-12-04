@@ -1,13 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Search } from '@lucide/vue'
-import { getCategories, getUpVideos, getVideos, recommendVideos } from '@/api'
-import { token } from '@/auth'
+import { computed, onMounted, ref, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import OverviewToolbar from '@/components/OverviewToolbar.vue'
+import PaginationBar from '@/components/PaginationBar.vue'
 import VideoLinks from '@/components/VideoLinks.vue'
+import { useOverviewVideos } from '@/composables/useOverviewVideos'
 import { VIDEO_LIST_COLUMNS } from '@/config/videoListColumns'
 
-const PAGE_SIZE = 20
 const categories = [
   { id: 'all', label: '全部' },
   { id: 'hot', label: '热搜' },
@@ -20,26 +19,25 @@ const selectedCategory = ref('all')
 const searchQuery = ref('')
 const categoryId = ref('')
 const sortBy = ref('score')
-const page = ref(1)
-const appliedFilters = ref(null)
 
-// 视频列表查询结果状态
-const rows = ref([])
-const hasResult = ref(false)
-const totalCount = ref(null)
-const hasMore = ref(false)
-const upName = ref('')
-const recommendedCategoryName = ref('')
-const loading = ref(false)
-const error = ref('')
-
-// 学习方向下拉框状态
-const learningCategories = ref([])
-const categoriesLoading = ref(false)
-const categoryError = ref('')
-
-let videoRequest = null
-let categoryRequest = null
+const {
+  rows,
+  hasResult,
+  totalCount,
+  hasMore,
+  upName,
+  recommendedCategoryName,
+  page,
+  loading,
+  error,
+  learningCategories,
+  categoriesLoading,
+  categoryError,
+  loadCategories,
+  resetVideoResult,
+  searchVideos,
+  changePage,
+} = useOverviewVideos()
 
 const searchPlaceholder = computed(() => {
   if (selectedCategory.value === 'up') {
@@ -65,250 +63,26 @@ const columns = computed(() => {
   return visibleColumns
 })
 
-function cancelVideoRequest() {
-  if (videoRequest) {
-    videoRequest.abort()
-    videoRequest = null
-  }
-}
-
-function cancelCategoryRequest() {
-  if (categoryRequest) {
-    categoryRequest.abort()
-    categoryRequest = null
-  }
-}
-
-function resetVideoResult() {
-  cancelVideoRequest()
-  loading.value = false
-  error.value = ''
-  rows.value = []
-  hasResult.value = false
-  totalCount.value = null
-  hasMore.value = false
-  upName.value = ''
-  recommendedCategoryName.value = ''
-}
-
-// 加载顶部的学习方向下拉选项。
-async function loadCategories() {
-  if (categoriesLoading.value) {
-    return
-  }
-
-  cancelCategoryRequest()
-  const request = new AbortController()
-  categoryRequest = request
-  categoriesLoading.value = true
-  categoryError.value = ''
-
-  try {
-    const result = await getCategories({ signal: request.signal })
-    if (categoryRequest !== request) {
-      return
-    }
-
-    if (Array.isArray(result.categories)) {
-      learningCategories.value = result.categories
-    } else {
-      learningCategories.value = []
-    }
-  } catch (err) {
-    if (categoryRequest === request && !request.signal.aborted) {
-      categoryError.value = err.message || '加载失败，请重试'
-    }
-  } finally {
-    if (categoryRequest === request) {
-      categoryRequest = null
-      categoriesLoading.value = false
-    }
-  }
-}
-
-// 根据筛选类型请求对应接口，并整理成页面状态所需的数据。
-async function fetchByFilters(filters, signal) {
-  if (filters.type === 'all') {
-    const result = await getVideos({
-      category_id: filters.categoryId,
-      sort_by: filters.sortBy,
-      page: filters.page,
-      page_size: PAGE_SIZE,
-    }, { signal })
-
-    let videoList = []
-    if (Array.isArray(result.videos)) {
-      videoList = result.videos
-    }
-    return {
-      items: videoList,
-      total: result.total,
-      hasMore: filters.page * PAGE_SIZE < result.total,
-      upName: '',
-      categoryName: '',
-    }
-  }
-
-  if (filters.type === 'up') {
-    const result = await getUpVideos(filters.text, { signal })
-    let videoList = []
-    if (Array.isArray(result.videos)) {
-      videoList = result.videos
-    }
-
-    return {
-      items: videoList,
-      total: videoList.length,
-      hasMore: false,
-      upName: result.up_name || '',
-      categoryName: '',
-    }
-  }
-
-  if (filters.type === 'search') {
-    let selectedCategoryId = null
-    if (filters.categoryId) {
-      selectedCategoryId = filters.categoryId
-    }
-
-    const result = await recommendVideos({
-      query: filters.text,
-      category_id: selectedCategoryId,
-      page: filters.page,
-      limit: PAGE_SIZE,
-      filters: { sort_by: filters.sortBy },
-    }, {
-      signal,
-      token: token.value,
-    })
-
-    let recommendationList = []
-    if (Array.isArray(result.recommendations)) {
-      recommendationList = result.recommendations
-    }
-
-    let matchedName = ''
-    if (result.category && result.category.name) {
-      matchedName = result.category.name
-    }
-
-    // 推荐接口没有总数，当前页满一页时才允许继续翻页。
-    return {
-      items: recommendationList,
-      total: null,
-      hasMore: recommendationList.length === PAGE_SIZE,
-      upName: '',
-      categoryName: matchedName,
-    }
-  }
-
-  throw new Error('当前数据类型暂不可查询')
-}
-
-function applyQueryResult(parsed) {
-  rows.value = parsed.items
-  totalCount.value = parsed.total
-  hasMore.value = parsed.hasMore
-  upName.value = parsed.upName
-  recommendedCategoryName.value = parsed.categoryName
-  hasResult.value = true
-}
-
-// 执行一次视频列表请求，返回是否请求成功。
-async function executeVideoQuery(filters) {
-  const request = new AbortController()
-  videoRequest = request
-  loading.value = true
-  error.value = ''
-
-  try {
-    const parsed = await fetchByFilters(filters, request.signal)
-    if (videoRequest !== request) {
-      return false
-    }
-
-    applyQueryResult(parsed)
-    return true
-  } catch (err) {
-    if (videoRequest === request && !request.signal.aborted) {
-      error.value = err.message || '加载失败，请重试'
-    }
-    return false
-  } finally {
-    if (videoRequest === request) {
-      videoRequest = null
-      loading.value = false
-    }
-  }
-}
-
-async function searchVideos() {
-  if (loading.value || selectedCategory.value === 'hot') {
-    return
-  }
-
-  resetVideoResult()
-  appliedFilters.value = null
-  page.value = 1
-
-  const filters = {
+function handleSearch() {
+  return searchVideos({
     type: selectedCategory.value,
     text: searchQuery.value.trim(),
     categoryId: categoryId.value,
     sortBy: sortBy.value,
-    page: 1,
-  }
-
-  if (filters.type !== 'all' && !filters.text) {
-    error.value = searchPlaceholder.value
-    return
-  }
-
-  const succeeded = await executeVideoQuery(filters)
-  if (succeeded) {
-    appliedFilters.value = filters
-  }
-}
-
-async function changePage(nextPage) {
-  if (loading.value || !appliedFilters.value || nextPage < 1) {
-    return
-  }
-
-  // 翻页复用上次成功查询的筛选条件，失败时保留当前页结果。
-  const filters = {
-    type: appliedFilters.value.type,
-    text: appliedFilters.value.text,
-    categoryId: appliedFilters.value.categoryId,
-    sortBy: appliedFilters.value.sortBy,
-    page: nextPage,
-  }
-
-  const succeeded = await executeVideoQuery(filters)
-  if (succeeded) {
-    page.value = nextPage
-    appliedFilters.value = filters
-  }
+  }, searchPlaceholder.value)
 }
 
 watch(selectedCategory, () => {
   resetVideoResult()
-  appliedFilters.value = null
-  page.value = 1
 
   if (selectedCategory.value === 'all') {
-    searchVideos()
+    handleSearch()
   }
 })
 
 onMounted(() => {
   loadCategories()
-  searchVideos()
-})
-
-onBeforeUnmount(() => {
-  cancelVideoRequest()
-  cancelCategoryRequest()
+  handleSearch()
 })
 </script>
 
@@ -334,36 +108,17 @@ onBeforeUnmount(() => {
 
     <p v-if="selectedCategory === 'hot'" class="query-note">暂未提供热搜数据。</p>
     <template v-else>
-      <form class="overview-toolbar query-controls" role="search" @submit.prevent="searchVideos">
-        <template v-if="selectedCategory !== 'up'">
-          <label for="learning-category">学习方向</label>
-          <select id="learning-category" v-model="categoryId" :disabled="loading || categoriesLoading">
-            <option value="">全部方向</option>
-            <option v-for="category in learningCategories" :key="category.id" :value="category.id">
-              {{ category.name }}
-            </option>
-          </select>
-          <label for="video-sort">排序</label>
-          <select id="video-sort" v-model="sortBy" :disabled="loading">
-            <option value="score">评分</option>
-            <option value="view">播放量</option>
-            <option value="time">发布时间</option>
-          </select>
-        </template>
-
-        <div v-if="selectedCategory !== 'all'" class="data-search">
-          <Search :size="16" aria-hidden="true" />
-          <label class="sr-only" for="overview-search">{{ searchPlaceholder }}</label>
-          <input
-            id="overview-search"
-            v-model="searchQuery"
-            type="search"
-            :placeholder="searchPlaceholder"
-            :disabled="loading"
-          />
-        </div>
-        <button class="query-button" type="submit" :disabled="loading">查询</button>
-      </form>
+      <OverviewToolbar
+        v-model:category-id="categoryId"
+        v-model:sort-by="sortBy"
+        v-model:search-query="searchQuery"
+        :selected-category="selectedCategory"
+        :learning-categories="learningCategories"
+        :search-placeholder="searchPlaceholder"
+        :loading="loading"
+        :categories-loading="categoriesLoading"
+        @submit="handleSearch"
+      />
 
       <p v-if="categoryError && selectedCategory !== 'up'" class="query-error" role="alert">
         分类加载失败：{{ categoryError }}
@@ -381,18 +136,15 @@ onBeforeUnmount(() => {
         </template>
       </DataTable>
 
-      <footer v-if="hasResult" class="result-footer">
-        <span v-if="totalCount !== null && totalCount !== undefined" role="status">共 {{ totalCount }} 条</span>
-        <template v-if="selectedCategory !== 'up'">
-          <button type="button" :disabled="loading || page === 1" @click="changePage(page - 1)">
-            上一页
-          </button>
-          <span>第 {{ page }} 页</span>
-          <button type="button" :disabled="loading || !hasMore" @click="changePage(page + 1)">
-            下一页
-          </button>
-        </template>
-      </footer>
+      <PaginationBar
+        v-if="hasResult"
+        :page="page"
+        :has-more="hasMore"
+        :total-count="totalCount"
+        :show-pagination="selectedCategory !== 'up'"
+        :loading="loading"
+        @change="changePage"
+      />
     </template>
   </section>
 </template>

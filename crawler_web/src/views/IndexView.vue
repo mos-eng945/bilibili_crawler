@@ -25,22 +25,25 @@ function handleResizeStateChange(value) {
 
 <style scoped>
 .index {
-  --index-bg: #f4f5f7;
-  --index-panel: #ffffff;
-  --index-surface: #ffffff;
-  --index-surface-hover: #f1f2f4;
-  --index-border: #e3e5e9;
-  --index-border-strong: #ccd1d8;
-  --index-text: #1b1d22;
-  --index-muted: #626771;
-  --index-faint: #949aa3;
-  --index-accent: #fb7299;
-  --index-accent-strong: #e75a84;
-  --index-accent-soft: #fdeef4;
+  --index-bg: var(--bg, #f5f7fc);
+  --index-panel: var(--surface, #ffffff);
+  --index-surface: var(--surface, #ffffff);
+  --index-surface-hover: var(--surface-hover, #f1f5fb);
+  --index-border: var(--border, rgba(15, 23, 42, 0.08));
+  --index-border-strong: var(--border-strong, rgba(15, 23, 42, 0.14));
+  --index-text: var(--text-strong, #0f172a);
+  --index-muted: var(--text-muted, #64748b);
+  --index-faint: var(--text-faint, #94a3b8);
+  --index-accent: var(--accent, #fb7299);
+  --index-accent-strong: var(--accent-strong, #e14d79);
+  --index-accent-soft: var(--accent-soft, #fff1f5);
 
   min-height: 100%;
   color: var(--index-text);
-  background: var(--index-bg);
+  background:
+    radial-gradient(circle at 18% 0%, rgba(251, 114, 153, 0.07), transparent 36%),
+    radial-gradient(circle at 92% 12%, rgba(0, 174, 236, 0.06), transparent 34%),
+    var(--index-bg);
 }
 
 .layout {
@@ -56,14 +59,14 @@ function handleResizeStateChange(value) {
 
 .content {
   width: 100%;
-  max-width: 1240px;
+  max-width: 1280px;
   min-width: 0;
-  padding: 58px 48px 64px;
+  padding: 32px 40px 64px;
 }
 
 @media (max-width: 1024px) {
   .content {
-    padding: 46px 34px 64px;
+    padding: 28px 28px 48px;
   }
 }
 
@@ -74,13 +77,13 @@ function handleResizeStateChange(value) {
   }
 
   .content {
-    padding: 34px 18px 64px;
+    padding: 24px 16px 48px;
   }
 }
 
 @media (max-width: 480px) {
   .content {
-    padding-top: 28px;
+    padding-top: 20px;
   }
 }
 </style>

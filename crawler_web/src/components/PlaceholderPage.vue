@@ -30,10 +30,16 @@ defineProps({
 }
 
 .placeholder__eyebrow {
+  display: inline-flex;
+  align-items: center;
   margin: 0 0 16px;
-  color: #fb7299;
+  padding: 4px 12px;
+  color: var(--accent-strong);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
 }
 
 .placeholder__heading {
@@ -45,26 +51,28 @@ defineProps({
 .placeholder__icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  color: #626771;
-  background: #ffffff;
-  border: 1px solid #e3e5e9;
-  border-radius: 8px;
+  width: 48px;
+  height: 48px;
+  color: var(--accent-strong);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
 }
 
 .placeholder h1 {
   margin: 0;
-  color: #1b1d22;
-  font-size: 42px;
-  font-weight: 700;
+  color: var(--text-strong);
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
   line-height: 1.2;
 }
 
 .placeholder__description {
   max-width: 620px;
-  margin: 20px 0 0;
-  color: #626771;
+  margin: 14px 0 0;
+  color: var(--text-muted);
   font-size: 14px;
   line-height: 1.8;
 }
@@ -75,32 +83,33 @@ defineProps({
   align-items: center;
   justify-content: center;
   min-height: 280px;
-  margin-top: 54px;
-  color: #949aa3;
-  background: #ffffff;
-  border: 1px solid #e3e5e9;
-  border-radius: 8px;
+  margin-top: 32px;
+  color: var(--text-faint);
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
 }
 
 .placeholder__empty strong {
-  color: #626771;
-  font-size: 14px;
-  font-weight: 600;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .placeholder__empty span {
-  margin-top: 7px;
-  font-size: 12px;
+  margin-top: 8px;
+  font-size: 13px;
 }
 
 @media (max-width: 760px) {
   .placeholder h1 {
-    font-size: 36px;
+    font-size: 28px;
   }
 
   .placeholder__empty {
     min-height: 220px;
-    margin-top: 38px;
+    margin-top: 24px;
   }
 }
 </style>

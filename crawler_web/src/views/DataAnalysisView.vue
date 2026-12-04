@@ -4,27 +4,11 @@ import { useRoute } from 'vue-router'
 import { Search } from '@lucide/vue'
 import { getVideoAnalysis } from '@/api'
 import DataTable from '@/components/DataTable.vue'
-
-const FIELD_LABELS = {
-  bvid: 'BV 号',
-  popularity: '基础热度',
-  sentiment: '弹幕情感评分',
-  comment_quality: '评论质量评分',
-  danmaku_count: '弹幕数',
-  comment_count: '评论数',
-  subtitle_count: '字幕分段数',
-  category_hint: '分类提示',
-}
-
-const columns = [
-  { key: 'field', label: '指标', width: '160px' },
-  { key: 'value', label: '内容' },
-]
-
-const keywordColumns = [
-  { key: 'word', label: '关键词' },
-  { key: 'weight', label: '权重' },
-]
+import {
+  ANALYSIS_COLUMNS,
+  ANALYSIS_FIELD_LABELS,
+  ANALYSIS_KEYWORD_COLUMNS,
+} from '@/config/analysisFields'
 
 const route = useRoute()
 const searchQuery = ref('')
@@ -44,7 +28,7 @@ const rows = computed(() => {
     if (key === 'keywords') {
       continue
     }
-    const label = FIELD_LABELS[key] || key
+    const label = ANALYSIS_FIELD_LABELS[key] || key
     metricRows.push({
       field: label,
       value,
@@ -134,7 +118,7 @@ onBeforeUnmount(resetAnalysis)
     </form>
     <p v-if="error" class="query-error" role="alert">{{ error }}</p>
     <DataTable
-      :columns="columns"
+      :columns="ANALYSIS_COLUMNS"
       :rows="rows"
       :loading="loading"
       :show-row-numbers="false"
@@ -143,7 +127,7 @@ onBeforeUnmount(resetAnalysis)
     />
     <section v-if="analysisData" class="query-panel" aria-labelledby="keywords-title">
       <h2 id="keywords-title">关键词</h2>
-      <DataTable :columns="keywordColumns" :rows="keywords" empty-text="暂无关键词" />
+      <DataTable :columns="ANALYSIS_KEYWORD_COLUMNS" :rows="keywords" empty-text="暂无关键词" />
     </section>
   </section>
 </template>

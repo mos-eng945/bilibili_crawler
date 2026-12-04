@@ -1,31 +1,50 @@
-/* 设计变量：与桌面端 assets/app.qss 用同一套颜色 */
+/* 全站视觉设计变量：以 Bilibili 樱花粉 + 天空青为双点缀色，搭配通透浅色纸感卡片 */
 :root {
   color-scheme: light;
 
-  --bg: #f5f6f8;
+  --bg: #f5f7fc;
   --surface: #ffffff;
-  --border: #e4e7ec;
-  --border-strong: #d7dbe2;
-  --border-hover: #c2c8d1;
+  --surface-subtle: #f8fafd;
+  --surface-hover: #f1f5fb;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+  --border-hover: rgba(15, 23, 42, 0.22);
 
-  --text: #1f2430;
-  --text-strong: #16191f;
-  --text-muted: #6b7280;
-  --text-faint: #9aa1ab;
+  --text: #1e293b;
+  --text-strong: #0f172a;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
 
+  /* 品牌双色：樱花粉为主交互色，天空青为辅助分析色 */
   --accent: #fb7299;
-  --accent-strong: #d94f7c;
-  --accent-soft: #fdeef4;
+  --accent-strong: #e14d79;
+  --accent-soft: #fff1f5;
+  --accent-border: #fecdd9;
+  --accent-gradient: linear-gradient(135deg, #fb7299 0%, #f05685 100%);
 
-  --danger: #d15c5c;
-  --danger-soft: #fdecec;
+  --cyan: #00aeec;
+  --cyan-strong: #0284c7;
+  --cyan-soft: #eef9ff;
+  --cyan-border: #bae6fd;
 
-  --radius: 6px;
-  --radius-lg: 8px;
-  --shadow-panel: 0 1px 2px rgba(22, 25, 31, 0.05), 0 14px 36px rgba(22, 25, 31, 0.07);
+  --brand-stripe: linear-gradient(90deg, #fb7299 0%, #ff8fb1 48%, #00aeec 100%);
 
-  --font-sans: "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", "Segoe UI",
-    system-ui, sans-serif;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+
+  --radius: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -4px rgba(15, 23, 42, 0.05);
+  --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.05), 0 16px 32px -8px rgba(15, 23, 42, 0.08);
+  --shadow-panel: 0 4px 14px rgba(15, 23, 42, 0.05), 0 24px 56px -12px rgba(15, 23, 42, 0.12);
+  --shadow-accent: 0 6px 18px -4px rgba(251, 114, 153, 0.42);
+
+  --font-sans: "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", "Segoe UI",
+    system-ui, -apple-system, sans-serif;
 }
 
 *,
@@ -46,15 +65,21 @@ body {
   background: var(--bg);
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
+}
+
+::selection {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
 }
 
 :focus-visible {

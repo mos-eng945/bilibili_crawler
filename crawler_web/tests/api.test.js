@@ -39,7 +39,7 @@ before(async () => {
     server: { middlewareMode: true },
     appType: 'custom',
   })
-  api = await server.ssrLoadModule('/src/api.js')
+  api = await server.ssrLoadModule('/src/api/index.js')
   auth = await server.ssrLoadModule('/src/auth.js')
 })
 

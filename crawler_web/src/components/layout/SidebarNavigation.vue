@@ -30,7 +30,7 @@ defineProps({
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .nav__item {
@@ -40,11 +40,12 @@ defineProps({
   gap: 11px;
   width: 100%;
   height: 42px;
-  padding: 0 12px;
+  padding: 0 13px;
   color: var(--index-muted);
+  font-weight: 500;
   text-decoration: none;
-  border-radius: 6px;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  border-radius: 10px;
+  transition: color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
 }
 
 .nav__item:hover {
@@ -53,18 +54,20 @@ defineProps({
 }
 
 .nav__item.is-active {
-  color: var(--index-text);
-  background: var(--index-accent-soft);
+  color: var(--index-accent-strong);
+  font-weight: 600;
+  background: linear-gradient(90deg, var(--index-accent-soft) 0%, rgba(255, 241, 245, 0.55) 100%);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 
 .nav__item.is-active::before {
   position: absolute;
-  top: 13px;
+  top: 11px;
   left: 0;
-  width: 2px;
-  height: 16px;
-  background: var(--index-accent);
-  border-radius: 2px;
+  width: 3px;
+  height: 20px;
+  background: var(--accent-gradient);
+  border-radius: 0 3px 3px 0;
   content: '';
 }
 

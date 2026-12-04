@@ -183,29 +183,32 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 13px;
+  height: 38px;
+  padding: 0 13px 0 6px;
   color: var(--text-muted);
+  font-weight: 500;
   text-decoration: none;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 999px;
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .account:hover,
 .account.is-open {
-  color: var(--text);
-  background: var(--bg);
-  border-color: var(--border-strong);
+  color: var(--text-strong);
+  background: var(--surface-subtle);
+  border-color: var(--accent-border);
+  box-shadow: 0 4px 12px rgba(251, 114, 153, 0.12);
 }
 
 .account__avatar {
   display: grid;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   overflow: hidden;
   background: var(--accent-soft);
   border-radius: 50%;
@@ -216,9 +219,11 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
 }
 
 .account__label {
+  font-size: 13px;
   line-height: 1;
 }
 
@@ -235,25 +240,37 @@ onBeforeUnmount(() => {
   top: calc(100% + 14px);
   right: 0;
   z-index: 40;
-  width: min(360px, calc(100vw - 24px));
-  padding: 0 20px 12px;
+  width: min(340px, calc(100vw - 24px));
+  padding: 0 20px 14px;
+  overflow: hidden;
   color: var(--text);
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 18px 48px rgba(22, 25, 31, 0.16), 0 2px 8px rgba(22, 25, 31, 0.08);
+  box-shadow: var(--shadow-panel);
+}
+
+/* 顶部柔和渐变横幅，衬托居中头像 */
+.account-card::before {
+  display: block;
+  height: 64px;
+  margin: 0 -20px;
+  background: linear-gradient(120deg, rgba(251, 114, 153, 0.16) 0%, rgba(0, 174, 236, 0.12) 100%);
+  content: '';
 }
 
 .account-card__avatar {
+  position: relative;
   display: grid;
-  width: 82px;
-  height: 82px;
-  margin: -41px auto 9px;
+  width: 76px;
+  height: 76px;
+  margin: -38px auto 10px;
   overflow: hidden;
   background: var(--accent-soft);
   border: 4px solid var(--surface);
   border-radius: 50%;
-  box-shadow: 0 3px 12px rgba(22, 25, 31, 0.12);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
   place-items: center;
 }
 
@@ -261,6 +278,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
 }
 
 .account-card__identity {

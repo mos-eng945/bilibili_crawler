@@ -209,8 +209,8 @@ def ensure_login():
 
 # 统一命令行入口：bilibili -l
 if __name__ == "__main__":
-    # load_state()
-    # ensure_login()
+    load_state()
+    ensure_login()
     login()
     # check_login_online()
     # has_cookie()
