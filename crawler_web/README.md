@@ -44,7 +44,7 @@ npm run build
 
 ## 前端 API 请求函数
 
-`src/api/` 按业务域拆分了当前后端提供的 20 个业务接口（`client.js` 负责统一请求、401 处理与并发防重，`auth.js`、`user.js`、`video.js` 按领域维护，由 `src/api/index.js` 统一导出）。以下为视频查询之外的接口，
+`src/api/` 按业务域拆分了当前后端提供的 17 个业务接口（`client.js` 负责统一请求、401 处理与并发防重，`auth.js`、`user.js`、`video.js` 按领域维护，由 `src/api/index.js` 统一导出）。以下为视频查询之外的接口，
 均直接返回后端响应。已有页面的接入范围见下方“已接入的界面”。
 
 | 函数 | 方法与路径 | 参数 |
@@ -55,9 +55,6 @@ npm run build
 | `logoutAccount` | `POST /api/auth/logout` | `token`（可选） |
 | `getProfile` | `GET /api/user/profile` | `token, options` |
 | `updateProfile` | `PUT /api/user/profile` | `token, { avatar }` |
-| `getFavorites` | `GET /api/user/favorites` | `token, options` |
-| `addFavorite` | `POST /api/user/favorites` | `token, bvid` |
-| `removeFavorite` | `DELETE /api/user/favorites/{bvid}` | `token, bvid` |
 | `getSearchHistory` | `GET /api/user/search_history` | `token, options` |
 | `clearSearchHistory` | `DELETE /api/user/search_history` | `token` |
 | `getCategories` | `GET /api/categories` | `options`（可选） |
@@ -67,25 +64,25 @@ npm run build
 | `getVideoAnalysis` | `GET /api/videos/{bvid}/analysis` | `bvid, options` |
 
 `options` 均可省略。读取请求以及推荐请求支持 `options.signal` 取消请求。
-用户资料、收藏、历史接口必须显式传入 Token；携带凭证的请求沿用统一的 401 处理。
+用户资料、历史接口必须显式传入 Token；携带凭证的请求沿用统一的 401 处理。
 分类、视频列表、UP 主视频和视频分析为公开接口，不自动附带本地 Token。
 推荐接口默认匿名，传入 `options.token` 后，后端会记录该用户的搜索历史。
 
 ```js
 import { token } from '@/auth'
-import { getVideos, getFavorites, recommendVideos } from '@/api'
+import { getVideos, recommendVideos } from '@/api'
 
 const videos = await getVideos({ page: 1, page_size: 20, sort_by: 'view' })
-const favorites = await getFavorites(token.value)
 const result = await recommendVideos({ query: 'Python', limit: 10 }, { token: token.value })
 ```
 
 视频列表筛选支持 `category_id`、`page`、`page_size`、`sort_by`，排序可选
 `score`、`view`、`time`。推荐请求支持 `query`、`category_id`、`limit`、`page`、
-`weights` 和 `filters`，具体取值由后端校验。各接口响应结构保持原样，例如收藏返回
-`{ favorites }`，历史返回 `{ history }`，视频列表返回 `{ videos, total, page, page_size }`。
+`weights` 和 `filters`，排序可选 `relevance`、`score`、`view`、`time`，具体取值
+由后端校验。各接口响应结构保持原样，例如历史返回
+`{ history }`，视频列表返回 `{ videos, total, page, page_size }`。
 
-登录、注册、退出、资料更新、收藏和清空历史的相同写请求会在并发期间复用，
+登录、注册、退出、资料更新和清空历史的相同写请求会在并发期间复用，
 完成或失败后允许重新提交。这只是前端防重复提交，不替代后端幂等。
 `logoutAccount` 只调用退出接口，调用页面仍需执行 `signOut()` 清理本地会话；
 账号菜单已接入该流程，即使退出请求失败也清理本地凭证。`updateProfile` 返回更新后的
@@ -107,8 +104,8 @@ npm test
   筛选工具栏、分页栏和列表查询状态分别拆分为 `OverviewToolbar.vue`、`PaginationBar.vue`
   和 `src/composables/useOverviewVideos.js`。
 - 列表操作中的“详情”和“分析”会携带 BV 号跳转，目标页自动查询。
-- 个人中心 `/user`：查看账号与注册时间、修改头像 URL、按 BV 号收藏视频、
-  刷新收藏及取消收藏。资料与收藏分别封装为 `ProfilePanel`、`FavoritesPanel`。
+- 个人中心 `/user`：查看账号与注册时间、修改头像 URL。资料封装为
+  `ProfilePanel`。
 - 搜索历史 `/history`：查看后端返回的最近 100 条记录，清空前在页面内确认。
 - 数据分析 `/analysis`：按 BV 号显示后端已收录的评分、计数、分类提示与关键词，
   没有分析结果时显示接口错误，不生成模拟分析；指标列名定义位于 `src/config/analysisFields.js`。

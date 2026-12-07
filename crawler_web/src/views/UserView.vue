@@ -1,5 +1,4 @@
 <script setup>
-import FavoritesPanel from '@/components/FavoritesPanel.vue'
 import ProfilePanel from '@/components/ProfilePanel.vue'
 </script>
 
@@ -9,7 +8,6 @@ import ProfilePanel from '@/components/ProfilePanel.vue'
       <h1 id="user-title">个人中心</h1>
     </header>
     <ProfilePanel />
-    <FavoritesPanel />
   </section>
 </template>
 

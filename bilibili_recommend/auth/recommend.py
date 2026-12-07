@@ -22,12 +22,30 @@ router = APIRouter(prefix="/api", tags=["recommend"])
 optional_bearer_scheme = HTTPBearer(auto_error=False)
 
 CATEGORIES_FILE = Path(__file__).resolve().parents[1] / "config" / "categories.yaml"
+RECOMMEND_CONFIG_FILE = (
+    Path(__file__).resolve().parents[1] / "config" / "recommend.yaml"
+)
+
+
+def load_recommend_config():
+    """读取推荐阶段的分类、评论质量和标签一致度配置。"""
+    if not RECOMMEND_CONFIG_FILE.exists():
+        return {}
+    return yaml.safe_load(RECOMMEND_CONFIG_FILE.read_text(encoding="utf-8")) or {}
+
+
+RECOMMEND_CONFIG = load_recommend_config()
+
+
+def config_float(section, key, default):
+    """从推荐配置中读取指定小节的浮点数配置项。"""
+    return float(RECOMMEND_CONFIG.get(section, {}).get(key, default))
 
 # 分类列表使用的全局综合分，不含用户输入相似度。
 GLOBAL_SCORE_SQL = (
     "(0.4 * COALESCE(s.popularity, 0.0) "
-    "+ 0.3 * COALESCE(s.sentiment, 0.5) "
-    "+ 0.3 * COALESCE(s.comment_quality, 0.5))"
+    "+ 0.3 * COALESCE(s.sentiment, 0.0) "
+    "+ 0.3 * COALESCE(s.comment_quality, 0.0))"
 )
 
 
@@ -35,12 +53,32 @@ class Weights(BaseModel):
     """推荐综合分的四项权重配置。"""
 
     semantic_similarity: float = Field(
-        0.3, ge=0, le=1, description="语义相似度权重", examples=[0.3]
+        config_float("weights", "semantic_similarity", 0.5),
+        ge=0,
+        le=1,
+        description="语义相似度权重",
+        examples=[0.3],
     )
-    popularity: float = Field(0.1, ge=0, le=1, description="基础热度权重", examples=[0.1])
-    sentiment: float = Field(0.3, ge=0, le=1, description="弹幕情感权重", examples=[0.3])
+    popularity: float = Field(
+        config_float("weights", "popularity", 0.1),
+        ge=0,
+        le=1,
+        description="基础热度权重",
+        examples=[0.1],
+    )
+    sentiment: float = Field(
+        config_float("weights", "sentiment", 0.2),
+        ge=0,
+        le=1,
+        description="弹幕情感权重",
+        examples=[0.3],
+    )
     comment_quality: float = Field(
-        0.3, ge=0, le=1, description="评论质量权重", examples=[0.3]
+        config_float("weights", "comment_quality", 0.2),
+        ge=0,
+        le=1,
+        description="评论质量权重",
+        examples=[0.3],
     )
 
 
@@ -59,9 +97,9 @@ class RecommendFilters(BaseModel):
         description="最大视频时长，单位秒",
         examples=[1800],
     )
-    sort_by: Literal["score", "view", "time"] = Field(
+    sort_by: Literal["score", "relevance", "view", "time"] = Field(
         "score",
-        description="排序方式：score、view、time",
+        description="排序方式：score、relevance、view、time",
         examples=["score"],
     )
 
@@ -103,10 +141,10 @@ class RecommendRequest(BaseModel):
                 "limit": 10,
                 "page": 1,
                 "weights": {
-                    "semantic_similarity": 0.3,
+                    "semantic_similarity": 0.5,
                     "popularity": 0.1,
-                    "sentiment": 0.3,
-                    "comment_quality": 0.3,
+                    "sentiment": 0.2,
+                    "comment_quality": 0.2,
                 },
                 "filters": {
                     "duration_min": None,
@@ -164,6 +202,120 @@ def tokenize(text):
     return " ".join(jieba.lcut((text or "").lower()))
 
 
+_EMBEDDING_MODEL = None
+
+
+def get_similarity_config():
+    """读取语义相似度配置。"""
+    return RECOMMEND_CONFIG.get("similarity", {})
+
+
+def load_embedding_model(model_name):
+    """加载 sentence-transformers 模型，失败时返回 None。"""
+    global _EMBEDDING_MODEL
+    if _EMBEDDING_MODEL is not None:
+        return _EMBEDDING_MODEL
+
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        _EMBEDDING_MODEL = SentenceTransformer(model_name, device="cpu")
+    except Exception as exc:
+        print(f"向量模型加载失败，回退到 TF-IDF：{exc}")
+        _EMBEDDING_MODEL = None
+    return _EMBEDDING_MODEL
+
+
+def load_video_embeddings():
+    """读取 video_embeddings 表，返回 bvid -> 归一化向量。"""
+    try:
+        import numpy as np
+    except ImportError:
+        return {}
+
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT bvid, embedding, dimension FROM video_embeddings"
+            )
+            rows = cursor.fetchall()
+    except Exception:
+        return {}
+    finally:
+        connection.close()
+
+    embeddings = {}
+    for bvid, blob, dimension in rows:
+        if not blob:
+            continue
+        vector = np.frombuffer(blob, dtype="float32")
+        if dimension and len(vector) != int(dimension):
+            continue
+        embeddings[bvid] = vector
+    return embeddings
+
+
+def embedding_similarities(query, videos, model_name):
+    """使用语义向量模型计算用户输入与每个视频的相关度。"""
+    model = load_embedding_model(model_name)
+    if model is None:
+        return None
+
+    embeddings = load_video_embeddings()
+    if not embeddings:
+        return None
+
+    try:
+        import numpy as np
+
+        query_embedding = model.encode(
+            [query],
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+        )
+        if query_embedding.ndim == 2:
+            query_embedding = query_embedding[0]
+    except Exception as exc:
+        print(f"查询向量生成失败，回退到 TF-IDF：{exc}")
+        return None
+
+    scores = []
+    for video in videos:
+        vector = embeddings.get(video["bvid"])
+        if vector is None:
+            scores.append(0.0)
+            continue
+        score = float(np.dot(query_embedding, vector))
+        scores.append(max(0.0, min(score, 1.0)))
+    return scores
+
+
+def tfidf_similarities(query, videos):
+    """使用 TF-IDF 计算查询与视频文本的余弦相似度。"""
+    texts = [video["video_text"] or video["title"] for video in videos]
+    if not texts:
+        return []
+    corpus = [tokenize(query)] + [tokenize(text) for text in texts]
+    vectorizer = TfidfVectorizer()
+    matrix = vectorizer.fit_transform(corpus)
+    return cosine_similarity(matrix[0:1], matrix[1:]).flatten().tolist()
+
+
+def compute_similarities(query, videos):
+    """优先使用语义向量，失败或未配置时回退到 TF-IDF。"""
+    similarity_config = get_similarity_config()
+    method = similarity_config.get("method", "tfidf")
+    if method == "embedding":
+        model_name = similarity_config.get(
+            "model_name", "BAAI/bge-small-zh-v1.5"
+        )
+        scores = embedding_similarities(query, videos, model_name)
+        if scores is not None and len(scores) == len(videos):
+            return scores
+    return tfidf_similarities(query, videos)
+
+
 def load_categories():
     """读取学习方向分类和置信度阈值配置。"""
     data = yaml.safe_load(CATEGORIES_FILE.read_text(encoding="utf-8"))
@@ -172,6 +324,10 @@ def load_categories():
 
 def classify_query(query, categories):
     """把用户输入和分类文本比较，返回按分数降序的分类列表。"""
+    classification = RECOMMEND_CONFIG.get("classification", {})
+    keyword_weight = float(classification.get("keyword_weight", 0.5))
+    similarity_weight = float(classification.get("similarity_weight", 0.5))
+
     targets = []
     for category in categories:
         if category.get("id") == "other":
@@ -194,8 +350,10 @@ def classify_query(query, categories):
     for (category, _), similarity in zip(targets, similarities):
         keywords = category.get("keywords") or []
         hits = sum(1 for word in keywords if word.lower() in query.lower())
-        keyword_score = min(hits / 5.0, 1.0)
-        score = 0.5 * float(similarity) + 0.5 * keyword_score
+        keyword_score = min(hits / max(len(keywords), 1), 1.0)
+        score = keyword_weight * keyword_score + similarity_weight * float(
+            similarity
+        )
         scored.append((category, score))
 
     scored.sort(key=lambda item: item[1], reverse=True)
@@ -251,8 +409,10 @@ def load_videos():
                     v.view_count, v.like_count, v.favorite_count,
                     COALESCE(vt.video_text, ''),
                     COALESCE(s.popularity, 0.0),
-                    COALESCE(s.sentiment, 0.5),
-                    COALESCE(s.comment_quality, 0.5),
+                    COALESCE(s.sentiment, 0.0),
+                    COALESCE(s.comment_quality, 0.0),
+                    s.tag_consistency,
+                    s.tag_consistency_level,
                     v.duration_seconds,
                     v.published_at
                 FROM videos v
@@ -287,8 +447,12 @@ def load_videos():
                 "popularity": float(row[8]),
                 "sentiment": float(row[9]),
                 "comment_quality": float(row[10]),
-                "duration_seconds": int(row[11] or 0),
-                "published_at": row[12],
+                "tag_consistency": (
+                    float(row[11]) if row[11] is not None else None
+                ),
+                "tag_consistency_level": row[12] or "missing",
+                "duration_seconds": int(row[13] or 0),
+                "published_at": row[14],
                 "categories": category_map.get(row[0], []),
             }
         )
@@ -370,6 +534,8 @@ def get_categories():
                                 "cover_url": "https://example.com/cover.jpg",
                                 "view_count": 10000,
                                 "score": 0.78,
+                                "tag_consistency": 0.31,
+                                "tag_consistency_level": "normal",
                             }
                         ],
                     }
@@ -439,7 +605,8 @@ def list_videos(
             cursor.execute(
                 f"""
                 SELECT v.bvid, v.title, u.up_name, v.cover_url, v.view_count,
-                       {GLOBAL_SCORE_SQL} AS score
+                       {GLOBAL_SCORE_SQL} AS score,
+                       s.tag_consistency, s.tag_consistency_level
                 FROM videos v
                 LEFT JOIN up_info u ON u.mid = v.mid
                 LEFT JOIN video_scores s ON s.bvid = v.bvid
@@ -461,6 +628,10 @@ def list_videos(
             "cover_url": row[3],
             "view_count": row[4],
             "score": round(float(row[5]), 4),
+            "tag_consistency": (
+                round(float(row[6]), 4) if row[6] is not None else None
+            ),
+            "tag_consistency_level": row[7] or "missing",
         }
         for row in rows
     ]
@@ -593,12 +764,18 @@ def list_up_videos(
                                 "title": "Python 爬虫入门",
                                 "up_name": "某 UP 主",
                                 "cover_url": "https://example.com/cover.jpg",
+                                "relevance_score": 0.92,
+                                "comprehensive_score": 0.71,
                                 "score": 0.78,
+                                "raw_score": 0.82,
                                 "detail": {
-                                    "similarity": 0.32,
+                                    "similarity": 0.92,
                                     "popularity": 0.71,
                                     "sentiment": 0.55,
                                     "comment_quality": 0.61,
+                                    "tag_consistency": 0.31,
+                                    "tag_consistency_level": "normal",
+                                    "penalty": 1.0,
                                 },
                             }
                         ],
@@ -690,50 +867,68 @@ def recommend(
             if video.get("duration_seconds", 0) <= filters.duration_max
         ]
 
-    texts = [video["video_text"] or video["title"] for video in videos]
-    corpus = [tokenize(payload.query)] + [tokenize(text) for text in texts]
-    vectorizer = TfidfVectorizer()
-    matrix = vectorizer.fit_transform(corpus)
-    similarities = cosine_similarity(matrix[0:1], matrix[1:]).flatten()
+    similarities = compute_similarities(payload.query, videos)
 
     scored_results = []
+    tag_config = RECOMMEND_CONFIG.get("tag_consistency", {})
     for video, similarity in zip(videos, similarities):
+        relevance_score = float(similarity)
         w = payload.weights
         score = (
-            w.semantic_similarity * float(similarity)
+            w.semantic_similarity * relevance_score
             + w.popularity * video["popularity"]
             + w.sentiment * video["sentiment"]
             + w.comment_quality * video["comment_quality"]
         )
+        penalty = 1.0
+        if video.get("tag_consistency_level") == "high_risk":
+            penalty = float(tag_config.get("high_risk_penalty", 0.85))
+        elif video.get("tag_consistency_level") == "low":
+            penalty = float(tag_config.get("low_risk_penalty", 0.95))
+
+        adjusted_score = score * penalty
         scored_results.append(
             (
-                score,
+                adjusted_score,
+                relevance_score,
                 video.get("view_count", 0),
                 video.get("published_at") or "",
                 {
-                "bvid": video["bvid"],
-                "title": video["title"],
-                "up_name": video["up_name"],
-                "cover_url": video["cover_url"],
-                "score": round(score, 4),
-                "detail": {
-                    "similarity": round(float(similarity), 4),
-                    "popularity": round(video["popularity"], 4),
-                    "sentiment": round(video["sentiment"], 4),
-                    "comment_quality": round(video["comment_quality"], 4),
-                },
+                    "bvid": video["bvid"],
+                    "title": video["title"],
+                    "up_name": video["up_name"],
+                    "cover_url": video["cover_url"],
+                    "relevance_score": round(relevance_score, 4),
+                    "comprehensive_score": round(adjusted_score, 4),
+                    "score": round(adjusted_score, 4),
+                    "raw_score": round(score, 4),
+                    "detail": {
+                        "similarity": round(relevance_score, 4),
+                        "popularity": round(video["popularity"], 4),
+                        "sentiment": round(video["sentiment"], 4),
+                        "comment_quality": round(
+                            video["comment_quality"], 4
+                        ),
+                        "tag_consistency": video.get("tag_consistency"),
+                        "tag_consistency_level": video.get(
+                            "tag_consistency_level", "missing"
+                        ),
+                        "penalty": penalty,
+                    },
                 },
             )
         )
 
-    if filters.sort_by == "view":
+    if filters.sort_by == "relevance":
         scored_results.sort(key=lambda item: item[1], reverse=True)
-    elif filters.sort_by == "time":
+    elif filters.sort_by == "view":
         scored_results.sort(key=lambda item: item[2], reverse=True)
+    elif filters.sort_by == "time":
+        scored_results.sort(key=lambda item: item[3], reverse=True)
     else:
         scored_results.sort(key=lambda item: item[0], reverse=True)
 
-    results = [item[3] for item in scored_results]
+    results = [item[4] for item in scored_results]
     start = (payload.page - 1) * payload.limit
     end = start + payload.limit
 
@@ -1063,6 +1258,8 @@ def get_video_subtitles(
                         "popularity": 0.78,
                         "sentiment": 0.55,
                         "comment_quality": 0.61,
+                        "tag_consistency": 0.31,
+                        "tag_consistency_level": "normal",
                         "danmaku_count": 500,
                         "comment_count": 120,
                         "subtitle_count": 300,
@@ -1084,8 +1281,10 @@ def get_video_analysis(
             cursor.execute(
                 """
                 SELECT COALESCE(popularity, 0.0),
-                       COALESCE(sentiment, 0.5),
-                       COALESCE(comment_quality, 0.5),
+                       COALESCE(sentiment, 0.0),
+                       COALESCE(comment_quality, 0.0),
+                       tag_consistency,
+                       tag_consistency_level,
                        danmaku_count, comment_count, subtitle_count,
                        keywords, category_hint
                 FROM video_scores
@@ -1099,16 +1298,20 @@ def get_video_analysis(
     finally:
         connection.close()
 
-    keywords = [word for word in (row[6] or "").split(",") if word]
+    keywords = [word for word in (row[8] or "").split(",") if word]
     return {
         "bvid": bvid,
         "popularity": float(row[0]),
         "sentiment": float(row[1]),
         "comment_quality": float(row[2]),
-        "danmaku_count": row[3],
-        "comment_count": row[4],
-        "subtitle_count": row[5],
+        "tag_consistency": (
+            float(row[3]) if row[3] is not None else None
+        ),
+        "tag_consistency_level": row[4] or "missing",
+        "danmaku_count": row[5],
+        "comment_count": row[6],
+        "subtitle_count": row[7],
         "keywords": [{"word": word, "weight": 0.0} for word in keywords],
-        "category_hint": row[7],
+        "category_hint": row[9],
     }
 

@@ -82,9 +82,6 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['logoutAccount', [token], 'POST', '/api/auth/logout', token],
     ['getProfile', [token], 'GET', '/api/user/profile', token],
     ['updateProfile', [token, profile], 'PUT', '/api/user/profile', token, profile],
-    ['getFavorites', [token], 'GET', '/api/user/favorites', token],
-    ['addFavorite', [token, ' BV-demo '], 'POST', '/api/user/favorites', token, { bvid: 'BV-demo' }],
-    ['removeFavorite', [token, 'BV-demo'], 'DELETE', '/api/user/favorites/BV-demo', token],
     ['getSearchHistory', [token], 'GET', '/api/user/search_history', token],
     ['clearSearchHistory', [token], 'DELETE', '/api/user/search_history', token],
     ['getCategories', [], 'GET', '/api/categories'],
@@ -162,9 +159,6 @@ test('缺少凭证或必要路径参数时不发送请求', async () => {
   globalThis.fetch = async () => assert.fail('不应发送请求')
   await assert.rejects(api.getProfile(''), /请先登录/)
   await assert.rejects(api.updateProfile('', { avatar: 'avatar' }), /请先登录/)
-  await assert.rejects(api.getFavorites(''), /请先登录/)
-  await assert.rejects(api.addFavorite('', 'BV-demo'), /请先登录/)
-  await assert.rejects(api.removeFavorite('', 'BV-demo'), /请先登录/)
   await assert.rejects(api.getSearchHistory(''), /请先登录/)
   await assert.rejects(api.clearSearchHistory(''), /请先登录/)
   await assert.rejects(api.getVideoAnalysis(' '), /请输入视频 BV 号/)
@@ -175,7 +169,7 @@ test('缺少凭证或必要路径参数时不发送请求', async () => {
 test('当前凭证返回 401 时退出，旧凭证或登录失败不影响新会话', async () => {
   globalThis.fetch = async () => jsonResponse({ detail: '凭证失效' }, 401)
   auth.setSession('current-token', false)
-  await assert.rejects(api.getFavorites('current-token'), /凭证失效/)
+  await assert.rejects(api.getProfile('current-token'), /凭证失效/)
   assert.equal(auth.token.value, '')
 
   let finishRequest
@@ -202,31 +196,8 @@ test('统一处理参数错误、非 JSON 错误、空响应和网络故障', as
 
   auth.setSession('valid-token', false)
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }
-  await assert.rejects(api.getFavorites('valid-token'), /Failed to fetch/)
+  await assert.rejects(api.getProfile('valid-token'), /Failed to fetch/)
   assert.equal(auth.token.value, 'valid-token')
-})
-
-test('相同写操作合并并发请求，完成或失败后允许重试，不合并不同用户', async () => {
-  const pending = []
-  globalThis.fetch = () => new Promise((resolve) => { pending.push(resolve) })
-
-  const first = api.addFavorite('user-one', 'BV-demo')
-  const duplicate = api.addFavorite('user-one', 'BV-demo')
-  const otherUser = api.addFavorite('user-two', 'BV-demo')
-  assert.equal(pending.length, 2)
-  pending[0](jsonResponse({ message: '失败' }, 500))
-  pending[1](jsonResponse({ message: '收藏成功' }))
-  const results = await Promise.allSettled([first, duplicate, otherUser])
-  assert.deepEqual(results.map((result) => result.status), ['rejected', 'rejected', 'fulfilled'])
-
-  const retry = api.addFavorite('user-one', 'BV-demo')
-  assert.equal(pending.length, 3)
-  pending[2](jsonResponse({ message: '收藏成功' }))
-  await retry
-  const again = api.addFavorite('user-one', 'BV-demo')
-  assert.equal(pending.length, 4)
-  pending[3](jsonResponse({ message: '收藏成功' }))
-  await again
 })
 
 test('更新资料保持登录存储方式，并忽略旧账号的资料响应', () => {

@@ -30,7 +30,8 @@ defineEmits(['submit'])
 
       <label for="video-sort">排序</label>
       <select id="video-sort" v-model="sortBy" :disabled="loading">
-        <option value="score">评分</option>
+        <option v-if="selectedCategory === 'search'" value="relevance">相关度</option>
+        <option value="score">{{ selectedCategory === 'search' ? '综合评分' : '评分' }}</option>
         <option value="view">播放量</option>
         <option value="time">发布时间</option>
       </select>

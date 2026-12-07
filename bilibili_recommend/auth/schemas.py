@@ -99,25 +99,6 @@ class ProfileUpdate(BaseModel):
     }
 
 
-class FavoriteRequest(BaseModel):
-    """收藏请求体，只包含要收藏的视频 BV 号。"""
-
-    bvid: str = Field(
-        min_length=1,
-        max_length=32,
-        description="要收藏的视频 BV 号",
-        examples=["BV1GJ411x7h7"],
-    )
-
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "bvid": "BV1GJ411x7h7",
-            }
-        }
-    }
-
-
 class UserOut(BaseModel):
     """用户信息响应体。"""
 

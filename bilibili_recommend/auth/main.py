@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from fastapi import Depends, FastAPI, HTTPException, Path
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -11,7 +11,6 @@ import recommend
 import security
 from config import DEFAULT_AVATAR
 from schemas import (
-    FavoriteRequest,
     LoginRequest,
     ProfileUpdate,
     RegisterRequest,
@@ -413,148 +412,6 @@ def update_profile(
         "avatar": row[1],
         "created_at": str(created_at),
     }
-
-
-@app.post(
-    "/api/user/favorites",
-    status_code=201,
-    summary="收藏视频",
-    description="把指定视频加入当前用户的收藏列表，重复收藏不会报错。",
-    responses={
-        201: {
-            "description": "收藏成功",
-            "content": {"application/json": {"example": {"message": "收藏成功"}}},
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["body", "bvid"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
-def add_favorite(
-    payload: FavoriteRequest,
-    user=Depends(get_current_user),
-    connection=Depends(get_db),
-):
-    """收藏指定视频；重复收藏不会报错。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "INSERT IGNORE INTO favorites (user_id, bvid) VALUES (%s, %s)",
-            (user["id"], payload.bvid),
-        )
-    connection.commit()
-    return {"message": "收藏成功"}
-
-
-@app.get(
-    "/api/user/favorites",
-    summary="获取收藏列表",
-    description="返回当前用户收藏的视频列表。",
-    responses={
-        200: {
-            "description": "收藏视频列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "favorites": [
-                            {
-                                "bvid": "BV1GJ411x7h7",
-                                "title": "视频标题",
-                                "up_name": "UP 主",
-                                "cover_url": "https://example.com/cover.jpg",
-                                "favorited_at": "2026-10-21 10:00:00",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-    },
-)
-def get_favorites(
-    user=Depends(get_current_user),
-    connection=Depends(get_db),
-):
-    """查询当前用户收藏的视频列表。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT f.bvid, v.title, u.up_name, v.cover_url, f.created_at
-            FROM favorites f
-            JOIN videos v ON v.bvid = f.bvid
-            LEFT JOIN up_info u ON u.mid = v.mid
-            WHERE f.user_id = %s
-            ORDER BY f.created_at DESC
-            """,
-            (user["id"],),
-        )
-        rows = cursor.fetchall()
-
-    favorites = []
-    for row in rows:
-        created_at = row[4]
-        if hasattr(created_at, "strftime"):
-            created_at = created_at.strftime("%Y-%m-%d %H:%M:%S")
-        favorites.append(
-            {
-                "bvid": row[0],
-                "title": row[1],
-                "up_name": row[2],
-                "cover_url": row[3],
-                "favorited_at": str(created_at),
-            }
-        )
-    return {"favorites": favorites}
-
-
-@app.delete(
-    "/api/user/favorites/{bvid}",
-    summary="取消收藏",
-    description="从当前用户的收藏列表中删除指定视频。",
-    responses={
-        200: {
-            "description": "取消成功",
-            "content": {"application/json": {"example": {"message": "已取消收藏"}}},
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-    },
-)
-def remove_favorite(
-    bvid: str = Path(description="要取消收藏的视频 BV 号", example="BV1GJ411x7h7"),
-    user=Depends(get_current_user),
-    connection=Depends(get_db),
-):
-    """取消当前用户对指定视频的收藏。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "DELETE FROM favorites WHERE user_id = %s AND bvid = %s",
-            (user["id"], bvid),
-        )
-    connection.commit()
-    return {"message": "已取消收藏"}
 
 
 @app.get(

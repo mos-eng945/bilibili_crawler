@@ -6,4 +6,7 @@ PyJWT
 scikit-learn
 pyyaml
 jieba
+snownlp
+numpy
+sentence-transformers
 

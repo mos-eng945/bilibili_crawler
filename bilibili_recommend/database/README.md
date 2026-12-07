@@ -20,7 +20,7 @@ Get-Content schema.sql | mysql -u root -p
 
 2. Edit `config.py` and set your MySQL password.
 
-3. Install the Python driver:
+3. Install the Python dependencies:
 
 ```text
 pip install -r requirements.txt

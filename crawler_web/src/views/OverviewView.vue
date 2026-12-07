@@ -54,6 +54,9 @@ const columns = computed(() => {
     if (selectedCategory.value === 'search' && column.key === 'view_count') {
       continue
     }
+    if (selectedCategory.value !== 'search' && column.key === 'relevance_score') {
+      continue
+    }
     if (selectedCategory.value === 'up' && column.key === 'up_name') {
       continue
     }
@@ -74,6 +77,7 @@ function handleSearch() {
 
 watch(selectedCategory, () => {
   resetVideoResult()
+  sortBy.value = selectedCategory.value === 'search' ? 'relevance' : 'score'
 
   if (selectedCategory.value === 'all') {
     handleSearch()

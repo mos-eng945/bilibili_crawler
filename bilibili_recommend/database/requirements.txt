@@ -1,2 +1,8 @@
 pymysql>=1.1.0
+PyYAML
+jieba
+scikit-learn
+snownlp
+numpy
+sentence-transformers
 

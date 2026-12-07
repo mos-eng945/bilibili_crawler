@@ -8,9 +8,6 @@ export {
 export {
   getProfile,
   updateProfile,
-  getFavorites,
-  addFavorite,
-  removeFavorite,
   getSearchHistory,
   clearSearchHistory,
 } from './user'

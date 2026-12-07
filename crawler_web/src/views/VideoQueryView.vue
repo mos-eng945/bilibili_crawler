@@ -132,7 +132,7 @@ watch(selectedType, () => {
   reset()
 })
 
-// 从视频列表或收藏跳转过来时，自动查询地址栏携带的 BV 号。
+// 从视频列表跳转过来时，自动查询地址栏携带的 BV 号。
 watch(() => route.query.bvid, (bvid) => {
   reset()
   if (typeof bvid === 'string' && bvid.trim()) {

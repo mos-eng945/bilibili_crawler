@@ -2,7 +2,7 @@
 
 本项目通过爬取 B 站视频元数据、UP 主信息、弹幕和评论，对学习视频进行文本分析、情感分析和评论质量评估，最终为用户提供更可靠的学习视频推荐。
 
-系统第一阶段采用本地 Web 部署，支持用户注册登录、学习方向识别、视频推荐、搜索历史和收藏功能。
+系统第一阶段采用本地 Web 部署，支持用户注册登录、学习方向识别、视频推荐和搜索历史功能。
 
 ## 文档目录
 
@@ -36,6 +36,28 @@
 ```
 
 视频综合评分由语义相似度、基础热度、弹幕情感和评论质量四部分加权得到。
+
+## 本地运行
+
+首次运行按下面三步启动：
+
+```powershell
+# 1. 建原始数据表
+cd C:\course\data\bilibili_recommend\database
+Get-Content schema.sql | mysql -u root -p
+
+# 2. 导入数据、分析、生成向量、分类
+python run_pipeline.py
+
+# 3. 启动后端时自动创建用户相关表
+cd C:\course\data\bilibili_recommend\auth
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+如果使用 conda 环境，建议先执行 `conda activate <环境名>`，确保 `python` 指向
+目标环境。第 2 步会创建 `video_scores`、`video_texts`、`video_embeddings` 和
+`video_categories` 等分析表；`videos`、`danmaku`、`comments`、`subtitles` 等
+原始数据表仍由第 1 步的 `schema.sql` 创建。
 
 ## 代码注释约定
 
