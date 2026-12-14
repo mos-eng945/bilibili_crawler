@@ -564,54 +564,54 @@ if __name__ == "__main__":
     #     ),
     # )
 
-    # open_in_browser(build_url("/x/web-interface/view", {"bvid": "BV1UT42167xb"}))
+    open_in_browser(build_url("/x/web-interface/view", {"bvid": "BV1UT42167xb"}))
 
-    # open_in_browser(build_url("/x/relation/stat", {"vmid": "2043250564"}))
+    open_in_browser(build_url("/x/relation/stat", {"vmid": "2043250564"}))
 
-    # open_in_browser(
-    #     build_wbi_url(
-    #         "/x/space/wbi/arc/search",
-    #         {
-    #             "mid": "2043250564",
-    #             "order": "click",
-    #             "pg": 2,
-    #             "ps": 50,
-    #         },
-    #         get_wbi_mixin_key(cookie),
-    #     )
-    # )
+    open_in_browser(
+        build_wbi_url(
+            "/x/space/wbi/arc/search",
+            {
+                "mid": "2043250564",
+                "order": "click",
+                "pg": 2,
+                "ps": 50,
+            },
+            get_wbi_mixin_key(cookie),
+        )
+    )
 
-    # open_in_browser(
-    #     build_url(
-    #         "/x/web-interface/search/square",
-    #         {
-    #             "limit": 50,
-    #         },
-    #     )
-    # )
-    # open_in_browser(
-    #     build_wbi_url(
-    #         "/x/web-interface/wbi/search/type",
-    #         {
-    #             "search_type": "video",
-    #             "keyword": "python",
-    #             "page": 1,
-    #             "page_size": 50,
-    #         },
-    #         get_wbi_mixin_key(cookie),
-    #     )
-    # )
+    open_in_browser(
+        build_url(
+            "/x/web-interface/search/square",
+            {
+                "limit": 50,
+            },
+        )
+    )
+    open_in_browser(
+        build_wbi_url(
+            "/x/web-interface/wbi/search/type",
+            {
+                "search_type": "video",
+                "keyword": "python",
+                "page": 1,
+                "page_size": 50,
+            },
+            get_wbi_mixin_key(cookie),
+        )
+    )
 
-    # open_in_browser(
-    #     build_wbi_url(
-    #         "/x/v2/reply/wbi/main",
-    #         {
-    #             "oid": "1706416465",
-    #             "offset": "CAEiAggC",
-    #             "type": 1,
-    #             "mode": 3,
-    #             "ps": 30,
-    #         },
-    #         get_wbi_mixin_key(cookie),
-    #     )
-    # )
+    open_in_browser(
+        build_wbi_url(
+            "/x/v2/reply/wbi/main",
+            {
+                "oid": "1706416465",
+                "offset": "CAEiAggC",
+                "type": 1,
+                "mode": 3,
+                "ps": 30,
+            },
+            get_wbi_mixin_key(cookie),
+        )
+    )

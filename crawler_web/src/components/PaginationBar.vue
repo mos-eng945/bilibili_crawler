@@ -26,5 +26,3 @@ defineEmits(['change'])
     </template>
   </footer>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

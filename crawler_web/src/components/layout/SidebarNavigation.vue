@@ -1,5 +1,8 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import { navigationItems } from '@/config/navigation'
+import { prefetchRoute } from '@/router'
+import { useOverviewStore } from '@/stores'
 
 defineProps({
   iconOnly: {
@@ -7,30 +10,73 @@ defineProps({
     default: false,
   },
 })
+
+const route = useRoute()
+const overviewStore = useOverviewStore()
+
+function getItemKey(item) {
+  if (typeof item.to === 'string') {
+    return item.to
+  }
+  if (item.overviewType) {
+    return `${item.to.path}:${item.overviewType}`
+  }
+  return item.label
+}
+
+function isItemActive(item) {
+  if (item.overviewType) {
+    if (route.path !== '/overview') {
+      return false
+    }
+
+    let activeType = overviewStore.selectedCategory
+    if (typeof route.query.type === 'string' && route.query.type) {
+      activeType = route.query.type
+    }
+
+    return activeType === item.overviewType
+  }
+
+  return route.path === item.to
+}
 </script>
 
 <template>
   <nav class="nav" :class="{ 'is-icon-only': iconOnly }" aria-label="功能导航">
-    <RouterLink
-      v-for="item in navigationItems"
-      :key="item.to"
-      class="nav__item"
-      active-class="is-active"
-      :aria-label="item.label"
-      :title="item.label"
-      :to="item.to"
-    >
-      <component :is="item.icon" :size="18" aria-hidden="true" />
-      <span>{{ item.label }}</span>
-    </RouterLink>
+    <ul class="nav__list">
+      <li v-for="item in navigationItems" :key="getItemKey(item)">
+        <RouterLink
+          class="nav__item"
+          :class="{ 'is-active': isItemActive(item) }"
+          :aria-label="item.label"
+          :title="item.label"
+          :to="item.to"
+          @pointerenter="prefetchRoute(item.to)"
+          @focus="prefetchRoute(item.to)"
+        >
+          <component :is="item.icon" :size="18" aria-hidden="true" />
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </li>
+    </ul>
   </nav>
 </template>
 
 <style scoped>
 .nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.nav__list {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .nav__item {
@@ -101,6 +147,10 @@ defineProps({
 @media (max-width: 760px) {
   .nav {
     flex: none;
+    overflow: visible;
+  }
+
+  .nav__list {
     flex-direction: row;
     width: max-content;
   }

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import {
   ChevronDown,
@@ -8,11 +9,16 @@ import {
   UserRound,
 } from '@lucide/vue'
 
-import { currentUser, signOut, token } from '@/auth'
+import { useAuthStore } from '@/stores'
 import { logoutAccount } from '@/api'
 import brandImage from '@/assets/brand.svg'
+import MediaPreviewDialog from '@/components/MediaPreviewDialog.vue'
+
+const authStore = useAuthStore()
+const { currentUser, token } = storeToRefs(authStore)
 
 const accountOpen = ref(false)
+const avatarPreviewOpen = ref(false)
 const accountMenu = ref(null)
 const accountButton = ref(null)
 const router = useRouter()
@@ -54,6 +60,17 @@ watch(
   },
 )
 
+const rawAvatarUrl = computed(() => {
+  if (currentUser.value && currentUser.value.avatar) {
+    return currentUser.value.avatar
+  }
+  return ''
+})
+
+function openAvatarPreview() {
+  avatarPreviewOpen.value = true
+}
+
 function closeAccountMenu(restoreFocus = false) {
   accountOpen.value = false
   if (restoreFocus && accountButton.value) {
@@ -88,7 +105,7 @@ async function handleSignOut() {
     // 退出接口不撤销 JWT；即使网络失败也应清理本地凭证。
   } finally {
     if (token.value === requestToken) {
-      signOut()
+      authStore.signOut()
       router.replace('/login')
     }
     signingOut.value = false
@@ -139,9 +156,22 @@ onBeforeUnmount(() => {
         role="menu"
         aria-label="账号菜单"
       >
-        <div class="account-card__avatar">
-          <img :src="avatarSource" alt="" width="82" height="82" @error="avatarFailed = true" />
-        </div>
+        <button
+          class="account-card__avatar"
+          type="button"
+          aria-label="查看账号头像与地址"
+          title="点击查看头像与地址"
+          @click="openAvatarPreview"
+        >
+          <img
+            :src="avatarSource"
+            alt=""
+            width="82"
+            height="82"
+            referrerpolicy="no-referrer"
+            @error="avatarFailed = true"
+          />
+        </button>
 
         <div class="account-card__identity">
           <h2>{{ cardUsername }}</h2>
@@ -171,6 +201,14 @@ onBeforeUnmount(() => {
         </button>
       </section>
     </Transition>
+
+    <MediaPreviewDialog
+      :open="avatarPreviewOpen"
+      title="账号头像"
+      :src="rawAvatarUrl"
+      :alt="cardUsername + ' 头像'"
+      @close="avatarPreviewOpen = false"
+    />
   </div>
 </template>
 
@@ -266,12 +304,20 @@ onBeforeUnmount(() => {
   width: 76px;
   height: 76px;
   margin: -38px auto 10px;
+  padding: 0;
   overflow: hidden;
   background: var(--accent-soft);
   border: 4px solid var(--surface);
   border-radius: 50%;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
   place-items: center;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.account-card__avatar:hover {
+  transform: scale(1.04);
+  box-shadow: 0 8px 22px rgba(251, 114, 153, 0.25);
 }
 
 .account-card__avatar img {

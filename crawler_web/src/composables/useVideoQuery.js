@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import {
   getVideo,
   getVideoComments,
@@ -28,8 +28,9 @@ async function fetchVideoByType(bvid, type, cursor, signal) {
 }
 
 export function useVideoQuery() {
-  const video = ref(null)
-  const records = ref([])
+  // 接口返回的大列表与详情对象整体替换，使用 shallowRef 避免深度响应式代理开销。
+  const video = shallowRef(null)
+  const records = shallowRef([])
   const loading = ref(false)
   const error = ref('')
   const queried = ref(false)

@@ -1,23 +1,35 @@
 <script setup>
-import { ref } from 'vue'
+import { storeToRefs } from 'pinia'
 
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
+import { useLayoutStore } from '@/stores'
 
-const resizing = ref(false)
+const layoutStore = useLayoutStore()
+const { sidebarResizing } = storeToRefs(layoutStore)
 
-function handleResizeStateChange(value) {
-  resizing.value = value
-}
+// 缓存高频切换的数据与展示视图，返回时免去重复销毁重建与重复请求。
+const CACHED_VIEWS = [
+  'OverviewView',
+  'HotSearchView',
+  'VideoQueryView',
+  'DataAnalysisView',
+  'SearchHistoryView',
+  'ProjectIntroView',
+]
 </script>
 
 <template>
-  <div class="index" :class="{ 'is-resizing': resizing }">
+  <div class="index" :class="{ 'is-resizing': sidebarResizing }">
     <AppHeader />
     <div class="layout">
-      <AppSidebar @resize-state-change="handleResizeStateChange" />
+      <AppSidebar />
       <main class="content">
-        <RouterView />
+        <RouterView v-slot="{ Component }">
+          <KeepAlive :include="CACHED_VIEWS" :max="6">
+            <component :is="Component" />
+          </KeepAlive>
+        </RouterView>
       </main>
     </div>
   </div>

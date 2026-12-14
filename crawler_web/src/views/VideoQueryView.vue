@@ -1,15 +1,19 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@lucide/vue'
+import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
+import VideoCoverThumbnail from '@/components/VideoCoverThumbnail.vue'
 import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
 import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
 import { useVideoQuery } from '@/composables/useVideoQuery'
 
 const selectedType = ref('info')
 const searchQuery = ref('')
+const activeBvid = ref('')
 const route = useRoute()
+const router = useRouter()
 
 const {
   video,
@@ -71,6 +75,7 @@ const rows = computed(() => {
   for (const [key, value] of Object.entries(video.value)) {
     const label = VIDEO_FIELD_LABELS[key] || key
     fieldRows.push({
+      key,
       field: label,
       value,
     })
@@ -123,21 +128,58 @@ function buildResourceColumns(resourceRecords, fieldLabels) {
   return resourceColumns
 }
 
+function formatInfoValue(value) {
+  if (value === null || value === undefined || value === '') {
+    return '—'
+  }
+  if (Array.isArray(value)) {
+    return value.join('、')
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
 function searchVideo() {
+  const trimmedBvid = searchQuery.value.trim()
+  if (trimmedBvid) {
+    activeBvid.value = trimmedBvid
+    if (route.query.bvid !== trimmedBvid) {
+      router.replace({ path: '/video', query: { bvid: trimmedBvid } })
+    }
+  }
   return queryVideo(searchQuery.value, selectedType.value)
 }
 
-// 切换数据类型时清空上一次的查询结果和游标，保留输入框中的 BV 号。
+// 切换数据类型时清空上一次的查询结果和游标；若已查询过 BV 号，自动同步拉取新类型数据。
 watch(selectedType, () => {
   reset()
+  const targetBvid = searchQuery.value.trim() || activeBvid.value
+  if (targetBvid && activeBvid.value) {
+    searchQuery.value = targetBvid
+    activeBvid.value = targetBvid
+    queryVideo(targetBvid, selectedType.value)
+  }
 })
 
 // 从视频列表跳转过来时，自动查询地址栏携带的 BV 号。
 watch(() => route.query.bvid, (bvid) => {
+  let trimmedBvid = ''
+  if (typeof bvid === 'string') {
+    trimmedBvid = bvid.trim()
+  }
+
+  if (trimmedBvid && trimmedBvid === activeBvid.value && (queried.value || loading.value)) {
+    return
+  }
+
   reset()
-  if (typeof bvid === 'string' && bvid.trim()) {
-    searchQuery.value = bvid.trim()
-    searchVideo()
+  activeBvid.value = ''
+  if (trimmedBvid) {
+    searchQuery.value = trimmedBvid
+    activeBvid.value = trimmedBvid
+    queryVideo(trimmedBvid, selectedType.value)
   }
 }, { immediate: true })
 </script>
@@ -188,7 +230,20 @@ watch(() => route.query.bvid, (bvid) => {
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"
       :fixed-layout="isVideoInfo"
-    />
+    >
+      <template #cell-bvid="{ value }">
+        <BvidLink :bvid="value" />
+      </template>
+      <template #cell-value="{ row, value }">
+        <BvidLink v-if="row.key === 'bvid'" :bvid="value" />
+        <VideoCoverThumbnail
+          v-else-if="row.key === 'cover_url'"
+          :src="value"
+          :title="(video && video.title) || '视频封面'"
+        />
+        <template v-else>{{ formatInfoValue(value) }}</template>
+      </template>
+    </DataTable>
     <footer v-if="queried && !isVideoInfo" class="result-footer">
       <span role="status">已加载 {{ records.length }} 条</span>
       <button v-if="hasMore" type="button" :disabled="loading" @click="loadMore">
@@ -198,5 +253,3 @@ watch(() => route.query.bvid, (bvid) => {
     </footer>
   </section>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

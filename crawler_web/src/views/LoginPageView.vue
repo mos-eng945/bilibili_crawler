@@ -3,10 +3,12 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CircleAlert, LoaderCircle, LogIn } from '@lucide/vue'
 
-import { ACCOUNT_MAX_LENGTH, PASSWORD_MAX_LENGTH, setSession } from '@/auth'
+import { ACCOUNT_MAX_LENGTH, PASSWORD_MAX_LENGTH, useAuthStore } from '@/stores'
 import { loginAccount } from '@/api'
 import AccountField from '@/components/auth/AccountField.vue'
 import PasswordField from '@/components/auth/PasswordField.vue'
+
+const authStore = useAuthStore()
 
 const loading = ref(false)
 const error = ref('')
@@ -96,7 +98,7 @@ async function handleSubmit() {
       username: usernameInput.value.trim(),
       password: passwordInput.value,
     })
-    setSession(data.token, remember.value, data.user)
+    authStore.setSession(data.token, remember.value, data.user)
 
     const redirect = route.query.redirect
     if (isInternalRedirect(redirect)) {

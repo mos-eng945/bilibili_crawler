@@ -1,16 +1,19 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { clearSearchHistory, getSearchHistory } from '@/api'
-import { token } from '@/auth'
+import { useAuthStore, useOverviewStore } from '@/stores'
 import DataTable from '@/components/DataTable.vue'
+
+const authStore = useAuthStore()
+const overviewStore = useOverviewStore()
 
 const columns = [
   { key: 'keyword', label: '关键词' },
-  { key: 'category_id', label: '学习方向 ID' },
+  { key: 'category_name', label: '学习方向' },
   { key: 'created_at', label: '查询时间' },
 ]
 
-const rows = ref([])
+const rows = shallowRef([])
 const loading = ref(false)
 const clearing = ref(false)
 const confirming = ref(false)
@@ -39,7 +42,7 @@ async function loadHistory() {
   error.value = ''
 
   try {
-    const result = await getSearchHistory(token.value, { signal: request.signal })
+    const result = await getSearchHistory(authStore.token, { signal: request.signal })
     if (loadRequest !== request) {
       return
     }
@@ -71,7 +74,7 @@ async function clearHistory() {
   message.value = ''
 
   try {
-    const result = await clearSearchHistory(token.value)
+    const result = await clearSearchHistory(authStore.token)
     rows.value = []
     confirming.value = false
     message.value = result.message || ''
@@ -82,7 +85,40 @@ async function clearHistory() {
   }
 }
 
-onMounted(loadHistory)
+const categoryNameMap = computed(() => {
+  const map = new Map()
+  for (const category of overviewStore.learningCategories) {
+    if (category && category.id) {
+      map.set(category.id, category.name || category.id)
+    }
+  }
+  return map
+})
+
+const displayRows = computed(() => {
+  const formatted = []
+  for (const row of rows.value) {
+    let categoryName = '—'
+    if (row.category_id) {
+      if (categoryNameMap.value.has(row.category_id)) {
+        categoryName = categoryNameMap.value.get(row.category_id)
+      } else {
+        categoryName = row.category_id
+      }
+    }
+
+    formatted.push({
+      ...row,
+      category_name: categoryName,
+    })
+  }
+  return formatted
+})
+
+onMounted(() => {
+  overviewStore.loadCategories()
+  loadHistory()
+})
 onBeforeUnmount(cancelLoadRequest)
 </script>
 
@@ -118,8 +154,6 @@ onBeforeUnmount(cancelLoadRequest)
     </section>
     <p v-if="clearError" class="query-error" role="alert">{{ clearError }}</p>
     <p v-if="message" class="query-note" role="status">{{ message }}</p>
-    <DataTable :columns="columns" :rows="rows" :loading="loading" :error="error" empty-text="暂无搜索历史" />
+    <DataTable :columns="columns" :rows="displayRows" :loading="loading" :error="error" empty-text="暂无搜索历史" />
   </section>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

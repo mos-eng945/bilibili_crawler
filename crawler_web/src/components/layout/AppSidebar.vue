@@ -1,54 +1,29 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount } from 'vue'
+import { storeToRefs } from 'pinia'
 
 import SidebarActions from '@/components/layout/SidebarActions.vue'
 import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
+import {
+  ICON_MIN_WIDTH,
+  KEYBOARD_RESIZE_STEP,
+  MAX_SIDEBAR_WIDTH,
+  useLayoutStore,
+} from '@/stores'
 
-const SIDEBAR_WIDTH_KEY = 'crawler-web-sidebar-width-compact'
-const ICON_MIN_WIDTH = 64
-const LABEL_HIDE_WIDTH = 176
-const MAX_SIDEBAR_WIDTH = 320
-const DEFAULT_SIDEBAR_WIDTH = 200
-const KEYBOARD_RESIZE_STEP = 16
-
-const emit = defineEmits(['resize-state-change'])
-
-function readSidebarWidth() {
-  const storedValue = localStorage.getItem(SIDEBAR_WIDTH_KEY)
-  if (storedValue === null) {
-    return DEFAULT_SIDEBAR_WIDTH
-  }
-
-  const storedWidth = Number(storedValue)
-  if (!Number.isFinite(storedWidth)) {
-    return DEFAULT_SIDEBAR_WIDTH
-  }
-  return clampSidebarWidth(storedWidth)
-}
-
-function clampSidebarWidth(value) {
-  if (value < ICON_MIN_WIDTH) {
-    return ICON_MIN_WIDTH
-  }
-  if (value > MAX_SIDEBAR_WIDTH) {
-    return MAX_SIDEBAR_WIDTH
-  }
-  return value
-}
-
-function persistSidebarWidth() {
-  localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(sidebarWidth.value)))
-}
-
-const sidebarWidth = ref(readSidebarWidth())
-const resizing = ref(false)
-const sidebarIconOnly = computed(() => sidebarWidth.value < LABEL_HIDE_WIDTH)
+const layoutStore = useLayoutStore()
+const { sidebarWidth, sidebarResizing, sidebarIconOnly } = storeToRefs(layoutStore)
 
 let removePointerListeners = null
+let resizeFrameId = null
+let pendingWidth = null
 
-function setResizing(value) {
-  resizing.value = value
-  emit('resize-state-change', value)
+function cancelPendingResizeFrame() {
+  if (resizeFrameId !== null) {
+    window.cancelAnimationFrame(resizeFrameId)
+    resizeFrameId = null
+  }
+  pendingWidth = null
 }
 
 function stopPointerResize() {
@@ -57,9 +32,14 @@ function stopPointerResize() {
     removePointerListeners = null
   }
 
-  if (resizing.value) {
-    setResizing(false)
-    persistSidebarWidth()
+  if (pendingWidth !== null) {
+    layoutStore.setSidebarWidth(pendingWidth)
+  }
+  cancelPendingResizeFrame()
+
+  if (sidebarResizing.value) {
+    layoutStore.setSidebarResizing(false)
+    layoutStore.persistSidebarWidth()
   }
 }
 
@@ -71,8 +51,19 @@ function startSidebarResize(event) {
   const startWidth = sidebarWidth.value
 
   function handlePointerMove(moveEvent) {
-    const nextWidth = startWidth + moveEvent.clientX - startX
-    sidebarWidth.value = clampSidebarWidth(nextWidth)
+    pendingWidth = startWidth + moveEvent.clientX - startX
+    if (resizeFrameId !== null) {
+      return
+    }
+
+    // 拖拽宽度按浏览器刷新帧合批更新，避免高频指针事件触发连续重排。
+    resizeFrameId = window.requestAnimationFrame(() => {
+      resizeFrameId = null
+      if (pendingWidth !== null) {
+        layoutStore.setSidebarWidth(pendingWidth)
+        pendingWidth = null
+      }
+    })
   }
 
   function handlePointerEnd() {
@@ -89,7 +80,7 @@ function startSidebarResize(event) {
     window.removeEventListener('pointercancel', handlePointerEnd)
   }
 
-  setResizing(true)
+  layoutStore.setSidebarResizing(true)
 }
 
 function handleSidebarResizeKeydown(event) {
@@ -103,8 +94,7 @@ function handleSidebarResizeKeydown(event) {
     delta = -KEYBOARD_RESIZE_STEP
   }
 
-  sidebarWidth.value = clampSidebarWidth(sidebarWidth.value + delta)
-  persistSidebarWidth()
+  layoutStore.nudgeSidebarWidth(delta)
 }
 
 onBeforeUnmount(() => {
@@ -115,7 +105,7 @@ onBeforeUnmount(() => {
 <template>
   <aside
     class="sidebar"
-    :class="{ 'is-resizing': resizing }"
+    :class="{ 'is-resizing': sidebarResizing }"
     :style="{ '--sidebar-width': sidebarWidth + 'px' }"
   >
     <SidebarNavigation :icon-only="sidebarIconOnly" />

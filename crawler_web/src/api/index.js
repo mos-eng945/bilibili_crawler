@@ -14,6 +14,7 @@ export {
 
 export {
   getCategories,
+  getHotSearch,
   getVideos,
   getUpVideos,
   recommendVideos,

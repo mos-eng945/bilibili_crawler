@@ -20,4 +20,27 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    // 拆分核心框架依赖，提升浏览器长期缓存命中率；图标保留按路由按需分包。
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) {
+            return undefined
+          }
+          if (
+            id.includes('node_modules/vue/') ||
+            id.includes('node_modules\\vue\\') ||
+            id.includes('@vue/') ||
+            id.includes('@vue\\') ||
+            id.includes('vue-router') ||
+            id.includes('pinia')
+          ) {
+            return 'vue-vendor'
+          }
+          return undefined
+        },
+      },
+    },
+  },
 })

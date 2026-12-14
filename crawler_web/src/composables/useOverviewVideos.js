@@ -1,11 +1,12 @@
-import { onBeforeUnmount, ref } from 'vue'
-import { getCategories, getUpVideos, getVideos, recommendVideos } from '@/api'
-import { token } from '@/auth'
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { getUpVideos, getVideos, recommendVideos } from '@/api'
+import { formatTagConsistencyLevel } from '@/config/analysisFields'
+import { useAuthStore } from '@/stores'
 
 const PAGE_SIZE = 20
 
 // 根据筛选类型请求对应接口，并整理成页面状态所需的数据。
-async function fetchVideosByFilters(filters, signal) {
+async function fetchVideosByFilters(filters, signal, authToken) {
   if (filters.type === 'all') {
     const result = await getVideos({
       category_id: filters.categoryId,
@@ -14,9 +15,14 @@ async function fetchVideosByFilters(filters, signal) {
       page_size: PAGE_SIZE,
     }, { signal })
 
-    let videoList = []
+    const videoList = []
     if (Array.isArray(result.videos)) {
-      videoList = result.videos
+      for (const item of result.videos) {
+        videoList.push({
+          ...item,
+          tag_consistency_level: formatTagConsistencyLevel(item.tag_consistency_level),
+        })
+      }
     }
 
     return {
@@ -24,15 +30,35 @@ async function fetchVideosByFilters(filters, signal) {
       total: result.total,
       hasMore: filters.page * PAGE_SIZE < result.total,
       upName: '',
+      upInfo: null,
       categoryName: '',
     }
   }
 
   if (filters.type === 'up') {
     const result = await getUpVideos(filters.text, { signal })
-    let videoList = []
+    const videoList = []
     if (Array.isArray(result.videos)) {
-      videoList = result.videos
+      for (const item of result.videos) {
+        videoList.push({
+          ...item,
+          tag_consistency_level: formatTagConsistencyLevel(item.tag_consistency_level),
+        })
+      }
+    }
+
+    let faceUrl = ''
+    if (result.face_url) {
+      faceUrl = result.face_url
+    } else if (result.up_face) {
+      faceUrl = result.up_face
+    }
+
+    let followerCount = null
+    if (typeof result.follower_count === 'number' && Number.isFinite(result.follower_count)) {
+      followerCount = result.follower_count
+    } else if (typeof result.up_follower_count === 'number' && Number.isFinite(result.up_follower_count)) {
+      followerCount = result.up_follower_count
     }
 
     return {
@@ -40,6 +66,13 @@ async function fetchVideosByFilters(filters, signal) {
       total: videoList.length,
       hasMore: false,
       upName: result.up_name || '',
+      upInfo: {
+        mid: result.mid || filters.text,
+        upName: result.up_name || '',
+        faceUrl,
+        followerCount,
+        videoCount: videoList.length,
+      },
       categoryName: '',
     }
   }
@@ -58,12 +91,33 @@ async function fetchVideosByFilters(filters, signal) {
       filters: { sort_by: filters.sortBy },
     }, {
       signal,
-      token: token.value,
+      token: authToken,
     })
 
-    let recommendationList = []
+    const recommendationList = []
     if (Array.isArray(result.recommendations)) {
-      recommendationList = result.recommendations
+      for (const item of result.recommendations) {
+        const detail = item.detail || {}
+        let tagConsistency = null
+        if (detail.tag_consistency !== undefined) {
+          tagConsistency = detail.tag_consistency
+        } else if (item.tag_consistency !== undefined) {
+          tagConsistency = item.tag_consistency
+        }
+
+        let rawLevel = ''
+        if (detail.tag_consistency_level) {
+          rawLevel = detail.tag_consistency_level
+        } else if (item.tag_consistency_level) {
+          rawLevel = item.tag_consistency_level
+        }
+
+        recommendationList.push({
+          ...item,
+          tag_consistency: tagConsistency,
+          tag_consistency_level: formatTagConsistencyLevel(rawLevel),
+        })
+      }
     }
 
     let matchedName = ''
@@ -77,6 +131,7 @@ async function fetchVideosByFilters(filters, signal) {
       total: null,
       hasMore: recommendationList.length === PAGE_SIZE,
       upName: '',
+      upInfo: null,
       categoryName: matchedName,
     }
   }
@@ -85,37 +140,27 @@ async function fetchVideosByFilters(filters, signal) {
 }
 
 export function useOverviewVideos() {
-  // 视频列表结果与分页状态
-  const rows = ref([])
+  const authStore = useAuthStore()
+
+  // 视频列表结果与分页状态，大数组使用 shallowRef 避免逐字段深度代理。
+  const rows = shallowRef([])
   const hasResult = ref(false)
   const totalCount = ref(null)
   const hasMore = ref(false)
   const upName = ref('')
+  const upInfo = shallowRef(null)
   const recommendedCategoryName = ref('')
   const page = ref(1)
   const appliedFilters = ref(null)
   const loading = ref(false)
   const error = ref('')
 
-  // 学习方向下拉选项状态
-  const learningCategories = ref([])
-  const categoriesLoading = ref(false)
-  const categoryError = ref('')
-
   let videoRequest = null
-  let categoryRequest = null
 
   function cancelVideoRequest() {
     if (videoRequest) {
       videoRequest.abort()
       videoRequest = null
-    }
-  }
-
-  function cancelCategoryRequest() {
-    if (categoryRequest) {
-      categoryRequest.abort()
-      categoryRequest = null
     }
   }
 
@@ -128,6 +173,7 @@ export function useOverviewVideos() {
     totalCount.value = null
     hasMore.value = false
     upName.value = ''
+    upInfo.value = null
     recommendedCategoryName.value = ''
     appliedFilters.value = null
     page.value = 1
@@ -138,43 +184,9 @@ export function useOverviewVideos() {
     totalCount.value = parsed.total
     hasMore.value = parsed.hasMore
     upName.value = parsed.upName
+    upInfo.value = parsed.upInfo
     recommendedCategoryName.value = parsed.categoryName
     hasResult.value = true
-  }
-
-  // 加载学习方向下拉选项。
-  async function loadCategories() {
-    if (categoriesLoading.value) {
-      return
-    }
-
-    cancelCategoryRequest()
-    const request = new AbortController()
-    categoryRequest = request
-    categoriesLoading.value = true
-    categoryError.value = ''
-
-    try {
-      const result = await getCategories({ signal: request.signal })
-      if (categoryRequest !== request) {
-        return
-      }
-
-      if (Array.isArray(result.categories)) {
-        learningCategories.value = result.categories
-      } else {
-        learningCategories.value = []
-      }
-    } catch (err) {
-      if (categoryRequest === request && !request.signal.aborted) {
-        categoryError.value = err.message || '加载失败，请重试'
-      }
-    } finally {
-      if (categoryRequest === request) {
-        categoryRequest = null
-        categoriesLoading.value = false
-      }
-    }
   }
 
   // 执行一次视频列表请求，返回是否请求成功。
@@ -185,7 +197,7 @@ export function useOverviewVideos() {
     error.value = ''
 
     try {
-      const parsed = await fetchVideosByFilters(filters, request.signal)
+      const parsed = await fetchVideosByFilters(filters, request.signal, authStore.token)
       if (videoRequest !== request) {
         return false
       }
@@ -254,7 +266,6 @@ export function useOverviewVideos() {
 
   onBeforeUnmount(() => {
     cancelVideoRequest()
-    cancelCategoryRequest()
   })
 
   return {
@@ -263,14 +274,11 @@ export function useOverviewVideos() {
     totalCount,
     hasMore,
     upName,
+    upInfo,
     recommendedCategoryName,
     page,
     loading,
     error,
-    learningCategories,
-    categoriesLoading,
-    categoryError,
-    loadCategories,
     resetVideoResult,
     searchVideos,
     changePage,

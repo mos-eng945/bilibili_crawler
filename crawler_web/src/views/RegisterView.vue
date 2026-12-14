@@ -7,11 +7,13 @@ import {
   ACCOUNT_MAX_LENGTH,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
-  setSession,
-} from '@/auth'
+  useAuthStore,
+} from '@/stores'
 import { registerAccount } from '@/api'
 import AccountField from '@/components/auth/AccountField.vue'
 import PasswordField from '@/components/auth/PasswordField.vue'
+
+const authStore = useAuthStore()
 
 const router = useRouter()
 const account = ref('')
@@ -99,7 +101,7 @@ async function handleSubmit() {
       password: password.value,
       confirm_password: confirmation.value,
     })
-    setSession(data.token, true, data.user)
+    authStore.setSession(data.token, true, data.user)
     await router.replace('/overview')
   } catch (err) {
     apiError.value = err.message || '注册失败'
