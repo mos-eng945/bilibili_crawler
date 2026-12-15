@@ -1,0 +1,94 @@
+import { ref, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { getCategories } from '@/api'
+
+export const useOverviewStore = defineStore('overview', () => {
+  // 数据概览筛选状态，切换页面后保留当前选择。
+  const selectedCategory = ref('all')
+  const searchQuery = ref('')
+  const categoryId = ref('')
+  const sortBy = ref('score')
+
+  // 学习方向下拉选项，跨页面复用以减少重复请求。
+  const learningCategories = shallowRef([])
+  const categoriesLoading = ref(false)
+  const categoryError = ref('')
+
+  let categoryRequest = null
+
+  function cancelCategoryRequest() {
+    if (categoryRequest) {
+      categoryRequest.abort()
+      categoryRequest = null
+    }
+  }
+
+  function selectCategory(category) {
+    selectedCategory.value = category
+    if (category === 'search') {
+      sortBy.value = 'relevance'
+    } else {
+      sortBy.value = 'score'
+    }
+  }
+
+  function resetFilters() {
+    selectedCategory.value = 'all'
+    searchQuery.value = ''
+    categoryId.value = ''
+    sortBy.value = 'score'
+  }
+
+  async function loadCategories(options = {}) {
+    const force = Boolean(options.force)
+
+    if (categoriesLoading.value) {
+      return
+    }
+    if (!force && learningCategories.value.length > 0) {
+      return
+    }
+
+    cancelCategoryRequest()
+    const request = new AbortController()
+    categoryRequest = request
+    categoriesLoading.value = true
+    categoryError.value = ''
+
+    try {
+      const result = await getCategories({ signal: request.signal })
+      if (categoryRequest !== request) {
+        return
+      }
+
+      if (Array.isArray(result.categories)) {
+        learningCategories.value = result.categories
+      } else {
+        learningCategories.value = []
+      }
+    } catch (err) {
+      if (categoryRequest === request && !request.signal.aborted) {
+        categoryError.value = err.message || '加载失败，请重试'
+      }
+    } finally {
+      if (categoryRequest === request) {
+        categoryRequest = null
+        categoriesLoading.value = false
+      }
+    }
+  }
+
+  return {
+    selectedCategory,
+    searchQuery,
+    categoryId,
+    sortBy,
+    learningCategories,
+    categoriesLoading,
+    categoryError,
+    selectCategory,
+    resetFilters,
+    loadCategories,
+    cancelCategoryRequest,
+  }
+})

@@ -52,5 +52,3 @@ defineEmits(['submit'])
     <button class="query-button" type="submit" :disabled="loading">查询</button>
   </form>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

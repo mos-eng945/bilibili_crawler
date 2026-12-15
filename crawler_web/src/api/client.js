@@ -1,4 +1,4 @@
-import { signOut, token as sessionToken } from '@/auth'
+import { pinia, useAuthStore } from '@/stores'
 
 // 开发环境默认使用同源 /api，由 Vite 代理转发到后端。
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -45,8 +45,9 @@ async function readResponseData(response) {
 async function parseResponse(response, requestToken = '') {
   // 只处理携带登录凭证的请求，登录时的账号密码错误不触发退出。
   // 旧请求返回 401 时，也不能清除后来登录的新会话。
-  if (response.status === 401 && requestToken && sessionToken.value === requestToken) {
-    signOut()
+  const authStore = useAuthStore(pinia)
+  if (response.status === 401 && requestToken && authStore.token === requestToken) {
+    authStore.signOut()
   }
 
   const data = await readResponseData(response)

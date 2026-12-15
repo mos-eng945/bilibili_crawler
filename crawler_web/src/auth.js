@@ -1,115 +1,33 @@
-import { ref } from 'vue'
+import { storeToRefs } from 'pinia'
+import {
+  ACCOUNT_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  pinia,
+  useAuthStore,
+} from '@/stores'
 
-const TOKEN_KEY = 'crawler-web-token'
-const USER_KEY = 'crawler-web-user'
+// 保留原导出接口，底层统一委托给 Pinia auth store。
+const authStore = useAuthStore(pinia)
+const { token, currentUser, authenticated } = storeToRefs(authStore)
 
-export const ACCOUNT_MAX_LENGTH = 20
-export const PASSWORD_MIN_LENGTH = 8
-export const PASSWORD_MAX_LENGTH = 64
-
-// 读取缓存用户信息；格式损坏时清理缓存，避免影响页面启动。
-function readStoredUser(storage) {
-  const storedUser = storage.getItem(USER_KEY)
-  if (!storedUser) {
-    return null
-  }
-
-  try {
-    return JSON.parse(storedUser)
-  } catch {
-    storage.removeItem(USER_KEY)
-    return null
-  }
+export {
+  ACCOUNT_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  authenticated,
+  currentUser,
+  token,
 }
 
-function readSession() {
-  const localToken = localStorage.getItem(TOKEN_KEY)
-  if (localToken) {
-    return {
-      token: localToken,
-      user: readStoredUser(localStorage),
-    }
-  }
-
-  const sessionToken = sessionStorage.getItem(TOKEN_KEY)
-  if (sessionToken) {
-    return {
-      token: sessionToken,
-      user: readStoredUser(sessionStorage),
-    }
-  }
-
-  return {
-    token: '',
-    user: null,
-  }
-}
-
-const initialSession = readSession()
-
-export const token = ref(initialSession.token)
-export const currentUser = ref(initialSession.user)
-// 仅表示前端会话状态，实际身份和权限由后端校验。
-export const authenticated = ref(Boolean(token.value))
-
-// 记住登录时持久保存，否则只在当前浏览器会话中保存。
 export function setSession(tokenValue, remember, user = null) {
-  const normalizedToken = String(tokenValue || '').trim()
-  if (!normalizedToken) {
-    throw new Error('登录响应缺少有效凭证')
-  }
-
-  token.value = normalizedToken
-  currentUser.value = user
-  authenticated.value = true
-
-  if (remember) {
-    localStorage.setItem(TOKEN_KEY, normalizedToken)
-    sessionStorage.removeItem(TOKEN_KEY)
-    sessionStorage.removeItem(USER_KEY)
-
-    if (user) {
-      localStorage.setItem(USER_KEY, JSON.stringify(user))
-    } else {
-      localStorage.removeItem(USER_KEY)
-    }
-
-    return
-  }
-
-  sessionStorage.setItem(TOKEN_KEY, normalizedToken)
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
-
-  if (user) {
-    sessionStorage.setItem(USER_KEY, JSON.stringify(user))
-  } else {
-    sessionStorage.removeItem(USER_KEY)
-  }
+  return authStore.setSession(tokenValue, remember, user)
 }
-// 更新用户资料时保持原来的登录存储方式，并忽略旧会话返回的资料。
+
 export function updateSessionUser(user, requestToken) {
-  if (!requestToken || token.value !== requestToken) {
-    return
-  }
-
-  currentUser.value = user
-
-  if (localStorage.getItem(TOKEN_KEY) === requestToken) {
-    localStorage.setItem(USER_KEY, JSON.stringify(user))
-  } else if (sessionStorage.getItem(TOKEN_KEY) === requestToken) {
-    sessionStorage.setItem(USER_KEY, JSON.stringify(user))
-  }
+  return authStore.updateSessionUser(user, requestToken)
 }
 
-// 退出时同时清理两种存储中的凭证和用户信息。
 export function signOut() {
-  token.value = ''
-  currentUser.value = null
-  authenticated.value = false
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
-  sessionStorage.removeItem(TOKEN_KEY)
-  sessionStorage.removeItem(USER_KEY)
+  return authStore.signOut()
 }
-

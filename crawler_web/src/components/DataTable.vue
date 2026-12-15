@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 // 表格只负责展示列、记录和状态，数据请求由页面管理。
 const props = defineProps({
@@ -10,7 +10,17 @@ const props = defineProps({
   emptyText: { type: String, default: '暂无数据' },
   showRowNumbers: { type: Boolean, default: true },
   fixedLayout: { type: Boolean, default: false },
+  virtualThreshold: { type: Number, default: 60 },
+  estimatedRowHeight: { type: Number, default: 46 },
+  overscan: { type: Number, default: 8 },
 })
+
+const scrollContainerRef = ref(null)
+const scrollTop = ref(0)
+const viewportHeight = ref(600)
+
+let scrollFrameId = null
+let resizeObserver = null
 
 const columnCount = computed(() => {
   const count = Math.max(props.columns.length, 1)
@@ -25,6 +35,106 @@ const statusText = computed(() => {
     return '加载中…'
   }
   return props.emptyText
+})
+
+// 数据量超过阈值时自动启用虚拟滚动，仅渲染可视区域附近的行以降低 DOM 数量。
+const isVirtual = computed(() => {
+  return props.rows.length > props.virtualThreshold
+})
+
+const visibleRange = computed(() => {
+  const total = props.rows.length
+  if (!isVirtual.value) {
+    return {
+      start: 0,
+      end: total,
+      topHeight: 0,
+      bottomHeight: 0,
+    }
+  }
+
+  const rowHeight = Math.max(props.estimatedRowHeight, 24)
+  const rawStart = Math.floor(scrollTop.value / rowHeight) - props.overscan
+  const start = Math.max(0, rawStart)
+  const visibleCount = Math.ceil(viewportHeight.value / rowHeight) + props.overscan * 2
+  const end = Math.min(total, start + visibleCount)
+
+  return {
+    start,
+    end,
+    topHeight: start * rowHeight,
+    bottomHeight: (total - end) * rowHeight,
+  }
+})
+
+const visibleRows = computed(() => {
+  const { start, end } = visibleRange.value
+  const slice = []
+  for (let index = start; index < end; index += 1) {
+    slice.push({
+      row: props.rows[index],
+      index,
+    })
+  }
+  return slice
+})
+
+function updateViewportHeight() {
+  const container = scrollContainerRef.value
+  if (container && container.clientHeight > 0) {
+    viewportHeight.value = container.clientHeight
+  }
+}
+
+function handleScroll() {
+  if (!isVirtual.value) {
+    return
+  }
+  if (scrollFrameId !== null) {
+    return
+  }
+
+  // 按刷新帧合并滚动事件，避免高频触发重复计算。
+  scrollFrameId = window.requestAnimationFrame(() => {
+    scrollFrameId = null
+    if (scrollContainerRef.value) {
+      scrollTop.value = scrollContainerRef.value.scrollTop
+    }
+  })
+}
+
+watch(
+  () => props.rows.length,
+  (nextLength, prevLength) => {
+    // 数据被清空或切换为更少条数时重置滚动位置；追加翻页时保留当前位置。
+    if (nextLength === 0 || (typeof prevLength === 'number' && nextLength < prevLength)) {
+      scrollTop.value = 0
+      if (scrollContainerRef.value) {
+        scrollContainerRef.value.scrollTop = 0
+      }
+    }
+  },
+)
+
+onMounted(() => {
+  updateViewportHeight()
+  if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.value) {
+    resizeObserver = new ResizeObserver(() => {
+      updateViewportHeight()
+    })
+    resizeObserver.observe(scrollContainerRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (scrollFrameId !== null) {
+    window.cancelAnimationFrame(scrollFrameId)
+    scrollFrameId = null
+  }
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
 })
 
 function formatValue(value) {
@@ -43,7 +153,14 @@ function formatValue(value) {
 
 <template>
   <div class="data-table-shell" :aria-busy="loading">
-    <div class="data-table-scroll" tabindex="0" role="region" aria-label="数据表格">
+    <div
+      ref="scrollContainerRef"
+      class="data-table-scroll"
+      tabindex="0"
+      role="region"
+      aria-label="数据表格"
+      @scroll.passive="handleScroll"
+    >
       <table aria-label="查询结果" :class="{ 'is-fixed': fixedLayout }">
         <colgroup>
           <col v-if="showRowNumbers" style="width: 64px" />
@@ -63,14 +180,22 @@ function formatValue(value) {
               <p v-else role="status">{{ statusText }}</p>
             </td>
           </tr>
-          <tr v-for="(row, index) in rows" v-else :key="index">
-            <td v-if="showRowNumbers" class="row-number">{{ index + 1 }}</td>
-            <td v-for="column in columns" :key="column.key" class="data-cell">
-              <slot :name="'cell-' + column.key" :row="row" :value="row[column.key]">
-                {{ formatValue(row[column.key]) }}
-              </slot>
-            </td>
-          </tr>
+          <template v-else>
+            <tr v-if="visibleRange.topHeight > 0" class="virtual-spacer" aria-hidden="true">
+              <td :colspan="columnCount" :style="{ height: visibleRange.topHeight + 'px' }"></td>
+            </tr>
+            <tr v-for="item in visibleRows" :key="item.index">
+              <td v-if="showRowNumbers" class="row-number">{{ item.index + 1 }}</td>
+              <td v-for="column in columns" :key="column.key" class="data-cell">
+                <slot :name="'cell-' + column.key" :row="item.row" :value="item.row[column.key]">
+                  {{ formatValue(item.row[column.key]) }}
+                </slot>
+              </td>
+            </tr>
+            <tr v-if="visibleRange.bottomHeight > 0" class="virtual-spacer" aria-hidden="true">
+              <td :colspan="columnCount" :style="{ height: visibleRange.bottomHeight + 'px' }"></td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
@@ -83,6 +208,7 @@ function formatValue(value) {
   flex: none;
   min-height: 0;
   overflow: hidden;
+  contain: layout style;
   background: var(--overview-panel, var(--surface));
   border: 1px solid var(--overview-border, var(--border));
   border-radius: var(--radius-lg, 16px);
@@ -193,6 +319,12 @@ tbody tr:hover td.row-number {
 .empty-state p {
   margin: 0;
   font-size: 13px;
+}
+
+.virtual-spacer td {
+  padding: 0;
+  border: 0;
+  pointer-events: none;
 }
 
 .query-error {

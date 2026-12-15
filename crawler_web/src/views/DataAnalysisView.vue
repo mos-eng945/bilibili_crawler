@@ -1,18 +1,20 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Search } from '@lucide/vue'
 import { getVideoAnalysis } from '@/api'
+import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import {
   ANALYSIS_COLUMNS,
   ANALYSIS_FIELD_LABELS,
   ANALYSIS_KEYWORD_COLUMNS,
+  formatTagConsistencyLevel,
 } from '@/config/analysisFields'
 
 const route = useRoute()
 const searchQuery = ref('')
-const analysisData = ref(null)
+const analysisData = shallowRef(null)
 const loading = ref(false)
 const error = ref('')
 
@@ -29,9 +31,14 @@ const rows = computed(() => {
       continue
     }
     const label = ANALYSIS_FIELD_LABELS[key] || key
+    let displayValue = value
+    if (key === 'tag_consistency_level') {
+      displayValue = formatTagConsistencyLevel(value)
+    }
     metricRows.push({
+      key,
       field: label,
-      value,
+      value: displayValue,
     })
   }
   return metricRows
@@ -43,6 +50,19 @@ const keywords = computed(() => {
   }
   return analysisData.value.keywords
 })
+
+function formatMetricValue(value) {
+  if (value === null || value === undefined || value === '') {
+    return '—'
+  }
+  if (Array.isArray(value)) {
+    return value.join('、')
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
 
 function resetAnalysis() {
   if (activeRequest) {
@@ -124,12 +144,15 @@ onBeforeUnmount(resetAnalysis)
       :show-row-numbers="false"
       fixed-layout
       empty-text="输入 BV 号查询已收录的分析结果"
-    />
+    >
+      <template #cell-value="{ row, value }">
+        <BvidLink v-if="row.key === 'bvid'" :bvid="value" />
+        <template v-else>{{ formatMetricValue(value) }}</template>
+      </template>
+    </DataTable>
     <section v-if="analysisData" class="query-panel" aria-labelledby="keywords-title">
       <h2 id="keywords-title">关键词</h2>
       <DataTable :columns="ANALYSIS_KEYWORD_COLUMNS" :rows="keywords" empty-text="暂无关键词" />
     </section>
   </section>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

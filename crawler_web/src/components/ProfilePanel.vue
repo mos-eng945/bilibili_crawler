@@ -1,7 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { getProfile, updateProfile } from '@/api'
-import { currentUser, token, updateSessionUser } from '@/auth'
+import { useAuthStore } from '@/stores'
+
+const authStore = useAuthStore()
+const { currentUser, token } = storeToRefs(authStore)
 
 const avatar = ref('')
 const loading = ref(false)
@@ -61,7 +65,7 @@ async function loadProfile() {
       return
     }
 
-    updateSessionUser(result, requestToken)
+    authStore.updateSessionUser(result, requestToken)
     avatar.value = result.avatar || ''
   } catch (err) {
     if (profileRequest === request && !request.signal.aborted) {
@@ -94,7 +98,7 @@ async function saveProfile() {
 
   try {
     const result = await updateProfile(requestToken, { avatar: avatarUrl })
-    updateSessionUser(result, requestToken)
+    authStore.updateSessionUser(result, requestToken)
     message.value = '资料已保存'
   } catch (err) {
     saveError.value = err.message || '保存资料失败'
@@ -137,5 +141,3 @@ onBeforeUnmount(cancelProfileRequest)
     <p v-if="message" class="query-note" role="status">{{ message }}</p>
   </section>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>

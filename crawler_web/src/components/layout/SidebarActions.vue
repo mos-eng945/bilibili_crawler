@@ -1,5 +1,6 @@
 <script setup>
 import { Download, Upload } from '@lucide/vue'
+import { prefetchRoute } from '@/router'
 
 defineProps({
   iconOnly: {
@@ -19,6 +20,8 @@ defineProps({
       class="action-button action-button--primary"
       to="/import"
       title="导入数据"
+      @pointerenter="prefetchRoute('/import')"
+      @focus="prefetchRoute('/import')"
     >
       <Upload :size="16" aria-hidden="true" />
       <span>导入数据</span>
@@ -27,6 +30,8 @@ defineProps({
       class="action-button action-button--secondary"
       to="/export"
       title="导出结果"
+      @pointerenter="prefetchRoute('/export')"
+      @focus="prefetchRoute('/export')"
     >
       <Download :size="16" aria-hidden="true" />
       <span>导出结果</span>

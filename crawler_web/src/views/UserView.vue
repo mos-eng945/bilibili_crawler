@@ -10,5 +10,3 @@ import ProfilePanel from '@/components/ProfilePanel.vue'
     <ProfilePanel />
   </section>
 </template>
-
-<style scoped src="@/assets/data-query.css"></style>
