@@ -1,96 +1,186 @@
 <script setup>
-import { FolderOpen, MessageCircle, MessageSquare, Users, Video } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  ArrowRight,
+  Flame,
+  MessageCircle,
+  MessageSquare,
+  Subtitles,
+  Users,
+  Video,
+} from '@lucide/vue'
+import { getVideos } from '@/api'
+import { useOverviewStore } from '@/stores'
+
+const overviewStore = useOverviewStore()
+const totalVideos = ref(null)
+const statsLoading = ref(false)
+let statsRequest = null
 
 const scopes = [
   {
     title: '视频信息',
-    description: '标题、封面、简介、分区与播放、点赞、投币、收藏等互动快照。',
+    description: '标题、封面、简介、分区与播放、点赞、投币、收藏等公开互动快照。',
     icon: Video,
   },
   {
     title: '一级评论',
-    description: '评论正文、发布时间、点赞、用户等级、IP 属地与图片地址；暂不含子评论正文。',
+    description: '评论正文、发布时间、点赞、用户等级、IP 属地与图片地址；不含子评论正文。',
     icon: MessageSquare,
   },
   {
     title: '软字幕与 AI 字幕',
-    description: '按分 P 和语言轨道保存字幕 JSON／SRT；画面中的硬字幕暂不支持。',
-    icon: MessageCircle,
+    description: '按分 P 和语言轨道保存字幕 JSON／SRT；不支持画面中的硬字幕。',
+    icon: Subtitles,
   },
   {
     title: '弹幕数据',
-    description: '弹幕内容、出现时间、发送时间与权重；实际数量以平台返回为准(可能有延迟,因为字幕是从字幕随机抽取的,实际上并不完整)。',
+    description: '弹幕内容、出现时间、发送时间与权重；受平台抽样限制，不保证全量弹幕。',
     icon: MessageCircle,
   },
   {
-    title: ' UP 主',
-    description: 'UP 主基本信息、公开视频、',
+    title: '视频搜索与 UP 主',
+    description: '按关键词获取公开搜索列表，以及 UP 主主页信息与公开投稿列表。',
     icon: Users,
+  },
+  {
+    title: '热搜榜单',
+    description: '采集 Bilibili 公开热搜榜单条目，辅助追踪近期热门议题。',
+    icon: Flame,
   },
 ]
 
-const analysisViews = [
+const workspaceModules = [
   {
-    index: '01',
-    title: '数据总览',
-    description: '集中查看数据集规模、时间范围和核心互动指标。',
+    title: '全部视频',
+    description: '按学习方向筛选，支持综合评分、播放量、发布时间排序与分页浏览。',
+    to: { path: '/overview', query: { type: 'all' } },
   },
   {
-    index: '02',
-    title: '趋势分析',
-    description: '观察评论、弹幕和互动数据随时间发生的变化。',
+    title: '学习推荐',
+    description: '输入学习关键词，结合语义相关度、热度、弹幕情绪与评论质量自定义权重推荐。',
+    to: { path: '/overview', query: { type: 'search' } },
   },
   {
-    index: '03',
-    title: '内容对比',
-    description: '对比视频、关键词和 UP 主之间的数据表现差异。',
+    title: '视频与分析',
+    description: '按 BV 号查看视频详情、一级评论、弹幕、字幕，以及评分与关键词分析结果。',
+    to: { path: '/video' },
   },
 ]
+
+const totalVideoText = computed(() => {
+  if (statsLoading.value && totalVideos.value === null) {
+    return '加载中…'
+  }
+  if (typeof totalVideos.value === 'number' && Number.isFinite(totalVideos.value)) {
+    return `${totalVideos.value.toLocaleString('zh-CN')} 条`
+  }
+  return '—'
+})
+
+const categoryCountText = computed(() => {
+  if (overviewStore.categoriesLoading && overviewStore.learningCategories.length === 0) {
+    return '加载中…'
+  }
+  const count = overviewStore.learningCategories.length
+  if (count > 0) {
+    return `${count} 个方向`
+  }
+  return '—'
+})
+
+const serviceStatusText = computed(() => {
+  if (statsLoading.value && totalVideos.value === null) {
+    return '连接中…'
+  }
+  if (typeof totalVideos.value === 'number') {
+    return '正常'
+  }
+  return '未连接'
+})
+
+async function loadWorkspaceStats() {
+  if (statsRequest) {
+    statsRequest.abort()
+  }
+
+  const request = new AbortController()
+  statsRequest = request
+  statsLoading.value = true
+
+  try {
+    const result = await getVideos({ page: 1, page_size: 1 }, { signal: request.signal })
+    if (statsRequest === request && typeof result.total === 'number') {
+      totalVideos.value = result.total
+    }
+  } catch {
+    // 统计查询失败时保留占位符号，不影响介绍页浏览。
+  } finally {
+    if (statsRequest === request) {
+      statsRequest = null
+      statsLoading.value = false
+    }
+  }
+}
+
+onMounted(() => {
+  overviewStore.loadCategories()
+  loadWorkspaceStats()
+})
+
+onBeforeUnmount(() => {
+  if (statsRequest) {
+    statsRequest.abort()
+    statsRequest = null
+  }
+})
 </script>
 
 <template>
   <div class="project-intro">
     <section class="intro">
       <div class="intro__copy">
-        <p class="eyebrow">项目介绍</p>
-        <h1>对bilibili可视的数据，<br />进行采集并分析。</h1>
+        <h1>Bilibili 公开数据采集与分析</h1>
         <p class="intro__lead">
-          面向 Bilibili 视频、一级评论、字幕、弹幕和搜索数据，提供统一的查看、筛选与对比入口。
-          只对公开的数据进行采集和分析,不爬取任何私有数据。
+          面向 Bilibili 学习视频、一级评论、软字幕／AI 字幕、弹幕、搜索与热搜数据，
+          提供分类浏览、多维权重推荐、单视频查询与评分分析。仅采集公开数据，不涉及私有信息。
         </p>
+        <div class="intro__actions">
+          <RouterLink class="intro__btn intro__btn--primary" :to="{ path: '/overview', query: { type: 'all' } }">
+            <span>浏览全部视频</span>
+            <ArrowRight :size="15" aria-hidden="true" />
+          </RouterLink>
+          <RouterLink class="intro__btn intro__btn--secondary" :to="{ path: '/overview', query: { type: 'search' } }">
+            学习推荐
+          </RouterLink>
+        </div>
       </div>
 
-      <aside class="dataset" aria-label="当前工作区状态">
-        <div class="dataset__heading">
-          <FolderOpen :size="17" aria-hidden="true" />
-          <span>当前工作区</span>
-        </div>
+      <aside class="dataset" aria-label="当前数据概览">
+        <h2>数据库状态</h2>
         <dl class="dataset__list">
           <div>
-            <dt>数据集</dt>
-            <dd>尚未载入</dd>
+            <dt>已收录视频</dt>
+            <dd class="dataset__value--accent">{{ totalVideoText }}</dd>
           </div>
           <div>
-            <dt>数据时间</dt>
-            <dd>—</dd>
+            <dt>学习方向</dt>
+            <dd class="dataset__value--cyan">{{ categoryCountText }}</dd>
           </div>
           <div>
-            <dt>文件状态</dt>
-            <dd>暂无数据</dd>
+            <dt>接口状态</dt>
+            <dd>{{ serviceStatusText }}</dd>
           </div>
         </dl>
       </aside>
     </section>
 
     <section class="section">
-      <div class="section__heading">
-        <h2>爬取的数据范围</h2>
-        <span>01 / Scope</span>
-      </div>
+      <h2>采集数据范围</h2>
       <div class="scope-grid">
         <article v-for="scope in scopes" :key="scope.title" class="scope-item">
           <div class="scope-item__icon">
-            <component :is="scope.icon" :size="18" aria-hidden="true" />
+            <component :is="scope.icon" :size="17" aria-hidden="true" />
           </div>
           <div>
             <h3>{{ scope.title }}</h3>
@@ -101,29 +191,31 @@ const analysisViews = [
     </section>
 
     <section class="section">
-      <div class="section__heading">
-        <h2>分析视图</h2>
-        <span>02 / Analysis</span>
-      </div>
-      <div class="analysis-grid">
-        <article v-for="view in analysisViews" :key="view.index" class="analysis-item">
-          <span class="analysis-item__index">{{ view.index }}</span>
-          <div>
-            <h3>{{ view.title }}</h3>
-            <p>{{ view.description }}</p>
+      <h2>功能入口</h2>
+      <div class="module-grid">
+        <RouterLink
+          v-for="item in workspaceModules"
+          :key="item.title"
+          :to="item.to"
+          class="module-item"
+        >
+          <div class="module-item__head">
+            <h3>{{ item.title }}</h3>
+            <ArrowRight class="module-item__arrow" :size="15" aria-hidden="true" />
           </div>
-        </article>
+          <p>{{ item.description }}</p>
+        </RouterLink>
       </div>
     </section>
 
     <section class="project-note">
       <div>
         <span class="project-note__title">数据来源</span>
-        <p>视频 · 一级评论 · 软字幕／AI 字幕 · 弹幕 · 视频搜索 · UP 主视频</p>
+        <p>视频信息 · 一级评论 · 软字幕／AI 字幕 · 弹幕 · 视频搜索与 UP 主 · 热搜榜单</p>
       </div>
       <div>
         <span class="project-note__title">处理方式</span>
-        <p>读取本地采集结果，保持原始文件不变。</p>
+        <p>公开数据入库后，结合文本分析、语义向量与分类评分模型提供检索与推荐。</p>
       </div>
     </section>
   </div>
@@ -131,105 +223,97 @@ const analysisViews = [
 
 <style scoped>
 .project-intro {
-  --overview-border: var(--border, rgba(15, 23, 42, 0.08));
-  --overview-surface: var(--surface, #ffffff);
-  --overview-text: var(--text-strong, #0f172a);
-  --overview-muted: var(--text-muted, #64748b);
-  --overview-faint: var(--text-faint, #94a3b8);
-  --overview-accent: var(--accent, #fb7299);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
 }
 
-/* 顶部编辑部风格主视觉卡片 */
 .intro {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(270px, 0.68fr);
-  gap: 44px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(250px, 0.65fr);
+  gap: 32px;
   align-items: center;
-  padding: 40px 42px;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 8% 12%, rgba(251, 114, 153, 0.14), transparent 44%),
-    radial-gradient(circle at 92% 85%, rgba(0, 174, 236, 0.12), transparent 44%),
-    var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 22px;
+  padding: 32px 36px;
+  background: linear-gradient(135deg, #fff8fa 0%, #ffffff 55%, #f5fbff 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
 }
 
-.intro::before {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  height: 3px;
-  background: var(--brand-stripe);
-  content: '';
-}
-
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 18px;
-  padding: 5px 12px;
-  color: var(--accent-strong);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-}
-
-.eyebrow::before {
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
-  border-radius: 50%;
-  box-shadow: 0 0 0 3px rgba(251, 114, 153, 0.22);
-  content: '';
-}
-
 .intro h1 {
-  max-width: 680px;
   margin: 0;
-  color: var(--overview-text);
-  font-size: 46px;
+  color: var(--text-strong);
+  font-size: 30px;
   font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.18;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .intro__lead {
-  max-width: 620px;
-  margin: 18px 0 0;
-  color: var(--overview-muted);
-  font-size: 15px;
-  line-height: 1.8;
+  max-width: 680px;
+  margin: 14px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.intro__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.intro__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--radius);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.intro__btn--primary {
+  color: #ffffff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow-accent);
+}
+
+.intro__btn--primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.intro__btn--secondary {
+  color: var(--text-strong);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+}
+
+.intro__btn--secondary:hover {
+  color: var(--accent-strong);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 
 .dataset {
-  padding: 22px 24px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 16px;
-  box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.08);
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
-.dataset__heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding-bottom: 14px;
-  color: var(--overview-text);
+.dataset h2 {
+  margin: 0 0 10px;
+  color: var(--text-strong);
   font-size: 13px;
   font-weight: 700;
-}
-
-.dataset__heading svg {
-  color: var(--overview-accent);
 }
 
 .dataset__list {
@@ -241,252 +325,169 @@ const analysisViews = [
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
 }
 
 .dataset__list dt {
-  color: var(--overview-faint);
+  color: var(--text-muted);
   font-size: 12px;
-  font-weight: 500;
 }
 
 .dataset__list dd {
   margin: 0;
-  color: var(--overview-text);
-  font-size: 12px;
-  font-weight: 600;
-  text-align: right;
-}
-
-.section {
-  margin-top: 44px;
-}
-
-.section__heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 20px;
-}
-
-.section__heading h2 {
-  margin: 0;
-  color: var(--overview-text);
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.section__heading span {
-  padding: 4px 10px;
-  color: var(--overview-faint);
-  font-size: 11px;
+  color: var(--text-strong);
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Bento 卡片网格 */
+.dataset__value--accent {
+  color: var(--accent-strong);
+}
+
+.dataset__value--cyan {
+  color: var(--cyan-strong);
+}
+
+.section h2 {
+  margin: 0 0 14px;
+  color: var(--text-strong);
+  font-size: 17px;
+  font-weight: 700;
+}
+
 .scope-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .scope-item {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  gap: 16px;
-  padding: 22px 24px;
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 16px;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-}
-
-.scope-item:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent-border);
-  box-shadow: var(--shadow-card-hover);
 }
 
 .scope-item__icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   color: var(--accent-strong);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
-/* 偶数项采用天空青图标徽章，呼应双色体系 */
 .scope-item:nth-child(even) .scope-item__icon {
   color: var(--cyan-strong);
   background: var(--cyan-soft);
   border-color: var(--cyan-border);
 }
 
-.scope-item:nth-child(even):hover {
-  border-color: var(--cyan-border);
-}
-
 .scope-item h3,
-.analysis-item h3 {
+.module-item h3 {
   margin: 0;
-  color: var(--overview-text);
-  font-size: 15px;
+  color: var(--text-strong);
+  font-size: 14px;
   font-weight: 700;
 }
 
 .scope-item p,
-.analysis-item p {
-  margin: 8px 0 0;
-  color: var(--overview-muted);
+.module-item p {
+  margin: 6px 0 0;
+  color: var(--text-muted);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
-/* 分析视图三列卡片 */
-.analysis-grid {
+.module-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.analysis-item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
   gap: 14px;
-  padding: 24px;
-  overflow: hidden;
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 16px;
-  box-shadow: var(--shadow-card);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
-.analysis-item:hover {
-  transform: translateY(-2px);
+.module-item {
+  display: block;
+  padding: 18px 20px;
+  color: inherit;
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.module-item:hover {
   border-color: var(--accent-border);
   box-shadow: var(--shadow-card-hover);
 }
 
-.analysis-item__index {
-  display: inline-flex;
+.module-item__head {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 26px;
-  color: var(--accent-strong);
-  font-size: 12px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.analysis-item:nth-child(2) .analysis-item__index {
-  color: var(--cyan-strong);
-  background: var(--cyan-soft);
-  border-color: var(--cyan-border);
+.module-item__arrow {
+  color: var(--text-faint);
+  transition: color 0.14s ease, transform 0.14s ease;
+}
+
+.module-item:hover .module-item__arrow {
+  color: var(--accent-strong);
+  transform: translateX(2px);
 }
 
 .project-note {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 32px;
-  margin-top: 36px;
-  padding: 24px 28px;
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 16px;
+  gap: 24px;
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
 
 .project-note__title {
   display: inline-block;
-  color: var(--overview-faint);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .project-note p {
-  margin: 8px 0 0;
-  color: var(--overview-muted);
+  margin: 6px 0 0;
+  color: var(--text);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.6;
 }
 
 @media (max-width: 1024px) {
   .intro {
-    grid-template-columns: minmax(0, 1fr) 260px;
-    gap: 28px;
-    padding: 32px;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 24px;
   }
 
-  .intro h1 {
-    font-size: 38px;
+  .scope-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 760px) {
-  .intro {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-    padding: 24px 20px;
-  }
-
-  .intro h1 {
-    font-size: 32px;
-  }
-
-  .intro__lead {
-    margin-top: 14px;
-  }
-
   .scope-grid,
-  .analysis-grid,
+  .module-grid,
   .project-note {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .project-note {
-    gap: 20px;
-    padding: 20px;
-  }
-}
-
-@media (max-width: 480px) {
-  .intro h1 {
-    font-size: 28px;
-  }
-
-  .section {
-    margin-top: 36px;
-  }
-
-  .scope-item {
-    grid-template-columns: 38px minmax(0, 1fr);
-    gap: 12px;
-    padding: 18px;
-  }
-
-  .scope-item__icon {
-    width: 38px;
-    height: 38px;
   }
 }
 </style>

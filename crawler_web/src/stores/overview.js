@@ -1,13 +1,17 @@
 import { ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { getCategories } from '@/api'
+import { DEFAULT_RECOMMEND_WEIGHTS } from '@/config/recommendOptions'
 
 export const useOverviewStore = defineStore('overview', () => {
   // 数据概览筛选状态，切换页面后保留当前选择。
   const selectedCategory = ref('all')
   const searchQuery = ref('')
+  const upMidQuery = ref('')
   const categoryId = ref('')
   const sortBy = ref('score')
+  const durationPreset = ref('all')
+  const recommendWeights = ref({ ...DEFAULT_RECOMMEND_WEIGHTS })
 
   // 学习方向下拉选项，跨页面复用以减少重复请求。
   const learningCategories = shallowRef([])
@@ -35,8 +39,11 @@ export const useOverviewStore = defineStore('overview', () => {
   function resetFilters() {
     selectedCategory.value = 'all'
     searchQuery.value = ''
+    upMidQuery.value = ''
     categoryId.value = ''
     sortBy.value = 'score'
+    durationPreset.value = 'all'
+    recommendWeights.value = { ...DEFAULT_RECOMMEND_WEIGHTS }
   }
 
   async function loadCategories(options = {}) {
@@ -81,8 +88,11 @@ export const useOverviewStore = defineStore('overview', () => {
   return {
     selectedCategory,
     searchQuery,
+    upMidQuery,
     categoryId,
     sortBy,
+    durationPreset,
+    recommendWeights,
     learningCategories,
     categoriesLoading,
     categoryError,

@@ -1,11 +1,38 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { getUpVideos, getVideos, recommendVideos } from '@/api'
+import {
+  normalizeRecommendWeights,
+  resolveDurationRange,
+} from '@/config/recommendOptions'
 import { useAuthStore } from '@/stores'
+import {
+  recordLocalSearchAction,
+  recordSearchHistoryTime,
+} from '@/utils/searchHistoryTime'
 
 const PAGE_SIZE = 20
 
+function resolveCategoryDisplayName(categoryId, fallbackName, learningCategories) {
+  if (categoryId === 'other') {
+    return '全部方向'
+  }
+
+  if (Array.isArray(learningCategories)) {
+    for (const item of learningCategories) {
+      if (item.id === categoryId && item.name) {
+        return item.name
+      }
+    }
+  }
+
+  if (fallbackName) {
+    return fallbackName
+  }
+  return categoryId || ''
+}
+
 // 根据筛选类型请求对应接口，并整理成页面状态所需的数据。
-async function fetchVideosByFilters(filters, signal, authToken) {
+async function fetchVideosByFilters(filters, signal, authToken, currentUsername) {
   if (filters.type === 'all') {
     const result = await getVideos({
       category_id: filters.categoryId,
@@ -28,11 +55,16 @@ async function fetchVideosByFilters(filters, signal, authToken) {
       upName: '',
       upInfo: null,
       categoryName: '',
+      recommendedCategory: null,
+      candidates: [],
     }
   }
 
   if (filters.type === 'up') {
     const result = await getUpVideos(filters.text, { signal })
+    if (filters.recordHistory) {
+      recordLocalSearchAction(currentUsername, filters.text, 'UP 主查询')
+    }
     const videoList = []
     if (Array.isArray(result.videos)) {
       for (const item of result.videos) {
@@ -67,6 +99,8 @@ async function fetchVideosByFilters(filters, signal, authToken) {
         videoCount: videoList.length,
       },
       categoryName: '',
+      recommendedCategory: null,
+      candidates: [],
     }
   }
 
@@ -76,16 +110,46 @@ async function fetchVideosByFilters(filters, signal, authToken) {
       selectedCategoryId = filters.categoryId
     }
 
-    const result = await recommendVideos({
+    const requestFilters = {
+      sort_by: filters.sortBy,
+    }
+    const { durationMin, durationMax } = resolveDurationRange(filters.durationPreset)
+    if (durationMin !== null) {
+      requestFilters.duration_min = durationMin
+    }
+    if (durationMax !== null) {
+      requestFilters.duration_max = durationMax
+    }
+
+    const requestPayload = {
       query: filters.text,
       category_id: selectedCategoryId,
       page: filters.page,
       limit: PAGE_SIZE,
-      filters: { sort_by: filters.sortBy },
-    }, {
+      filters: requestFilters,
+    }
+
+    if (filters.weights) {
+      requestPayload.weights = normalizeRecommendWeights(filters.weights)
+    }
+
+    let requestToken = ''
+    if (filters.recordHistory) {
+      requestToken = authToken
+    }
+
+    const result = await recommendVideos(requestPayload, {
       signal,
-      token: authToken,
+      token: requestToken,
     })
+
+    if (requestToken) {
+      let resolvedCategoryId = selectedCategoryId || ''
+      if (result.category && result.category.id) {
+        resolvedCategoryId = result.category.id
+      }
+      recordSearchHistoryTime(currentUsername, filters.text, resolvedCategoryId)
+    }
 
     const recommendationList = []
     if (Array.isArray(result.recommendations)) {
@@ -94,9 +158,45 @@ async function fetchVideosByFilters(filters, signal, authToken) {
       }
     }
 
+    let recommendedCategory = null
     let matchedName = ''
-    if (result.category && result.category.name) {
+    if (result.category && result.category.id) {
+      matchedName = resolveCategoryDisplayName(
+        result.category.id,
+        result.category.name,
+        filters.learningCategories,
+      )
+      recommendedCategory = {
+        id: result.category.id,
+        name: matchedName,
+        confidence: result.category.confidence,
+        level: result.category.level || '',
+      }
+    } else if (result.category && result.category.name) {
       matchedName = result.category.name
+      recommendedCategory = {
+        id: '',
+        name: matchedName,
+        confidence: result.category.confidence,
+        level: result.category.level || '',
+      }
+    }
+
+    const candidateList = []
+    if (Array.isArray(result.candidates)) {
+      for (const candidate of result.candidates) {
+        if (!candidate || !candidate.id) {
+          continue
+        }
+        candidateList.push({
+          id: candidate.id,
+          name: resolveCategoryDisplayName(
+            candidate.id,
+            candidate.name,
+            filters.learningCategories,
+          ),
+        })
+      }
     }
 
     // 推荐接口没有总数，当前页满一页时才允许继续翻页。
@@ -107,6 +207,8 @@ async function fetchVideosByFilters(filters, signal, authToken) {
       upName: '',
       upInfo: null,
       categoryName: matchedName,
+      recommendedCategory,
+      candidates: candidateList,
     }
   }
 
@@ -124,9 +226,12 @@ export function useOverviewVideos() {
   const upName = ref('')
   const upInfo = shallowRef(null)
   const recommendedCategoryName = ref('')
+  const recommendedCategory = shallowRef(null)
+  const recommendedCandidates = shallowRef([])
   const page = ref(1)
   const appliedFilters = ref(null)
   const loading = ref(false)
+  const loadingMore = ref(false)
   const error = ref('')
 
   let videoRequest = null
@@ -141,6 +246,7 @@ export function useOverviewVideos() {
   function resetVideoResult() {
     cancelVideoRequest()
     loading.value = false
+    loadingMore.value = false
     error.value = ''
     rows.value = []
     hasResult.value = false
@@ -149,6 +255,8 @@ export function useOverviewVideos() {
     upName.value = ''
     upInfo.value = null
     recommendedCategoryName.value = ''
+    recommendedCategory.value = null
+    recommendedCandidates.value = []
     appliedFilters.value = null
     page.value = 1
   }
@@ -160,23 +268,68 @@ export function useOverviewVideos() {
     upName.value = parsed.upName
     upInfo.value = parsed.upInfo
     recommendedCategoryName.value = parsed.categoryName
+    recommendedCategory.value = parsed.recommendedCategory
+    recommendedCandidates.value = parsed.candidates
     hasResult.value = true
   }
 
-  // 执行一次视频列表请求，返回是否请求成功。
-  async function executeVideoQuery(filters) {
+  function appendQueryResult(parsed) {
+    const existingBvids = new Set()
+    for (const item of rows.value) {
+      if (item && item.bvid) {
+        existingBvids.add(item.bvid)
+      }
+    }
+
+    const merged = [...rows.value]
+    for (const item of parsed.items) {
+      if (item && item.bvid && existingBvids.has(item.bvid)) {
+        continue
+      }
+      if (item && item.bvid) {
+        existingBvids.add(item.bvid)
+      }
+      merged.push(item)
+    }
+
+    rows.value = merged
+    totalCount.value = parsed.total
+    hasMore.value = parsed.hasMore && parsed.items.length > 0
+  }
+
+  // 执行一次视频列表请求，append 为 true 时追加到当前列表末尾。
+  async function executeVideoQuery(filters, options = {}) {
+    const append = Boolean(options.append)
     const request = new AbortController()
     videoRequest = request
-    loading.value = true
+
+    if (append) {
+      loadingMore.value = true
+    } else {
+      loading.value = true
+    }
     error.value = ''
 
     try {
-      const parsed = await fetchVideosByFilters(filters, request.signal, authStore.token)
+      let currentUsername = ''
+      if (authStore.currentUser && authStore.currentUser.username) {
+        currentUsername = authStore.currentUser.username
+      }
+      const parsed = await fetchVideosByFilters(
+        filters,
+        request.signal,
+        authStore.token,
+        currentUsername,
+      )
       if (videoRequest !== request) {
         return false
       }
 
-      applyQueryResult(parsed)
+      if (append) {
+        appendQueryResult(parsed)
+      } else {
+        applyQueryResult(parsed)
+      }
       return true
     } catch (err) {
       if (videoRequest === request && !request.signal.aborted) {
@@ -186,7 +339,11 @@ export function useOverviewVideos() {
     } finally {
       if (videoRequest === request) {
         videoRequest = null
-        loading.value = false
+        if (append) {
+          loadingMore.value = false
+        } else {
+          loading.value = false
+        }
       }
     }
   }
@@ -198,11 +355,20 @@ export function useOverviewVideos() {
 
     resetVideoResult()
 
+    let copiedWeights = null
+    if (filters.weights) {
+      copiedWeights = { ...filters.weights }
+    }
+
     const submittedFilters = {
       type: filters.type,
       text: filters.text,
       categoryId: filters.categoryId,
       sortBy: filters.sortBy,
+      durationPreset: filters.durationPreset || 'all',
+      weights: copiedWeights,
+      learningCategories: filters.learningCategories || [],
+      recordHistory: Boolean(filters.recordHistory),
       page: 1,
     }
 
@@ -217,21 +383,26 @@ export function useOverviewVideos() {
     }
   }
 
-  async function changePage(nextPage) {
-    if (loading.value || !appliedFilters.value || nextPage < 1) {
+  async function loadNextPage() {
+    if (loading.value || loadingMore.value || !hasMore.value || !appliedFilters.value) {
       return
     }
 
-    // 翻页复用上次成功查询的筛选条件，失败时保留当前页结果。
+    const nextPage = page.value + 1
+    // 下滑追加复用上次成功查询的筛选条件，且不重复写入搜索历史。
     const nextFilters = {
       type: appliedFilters.value.type,
       text: appliedFilters.value.text,
       categoryId: appliedFilters.value.categoryId,
       sortBy: appliedFilters.value.sortBy,
+      durationPreset: appliedFilters.value.durationPreset,
+      weights: appliedFilters.value.weights,
+      learningCategories: appliedFilters.value.learningCategories,
+      recordHistory: false,
       page: nextPage,
     }
 
-    const succeeded = await executeVideoQuery(nextFilters)
+    const succeeded = await executeVideoQuery(nextFilters, { append: true })
     if (succeeded) {
       page.value = nextPage
       appliedFilters.value = nextFilters
@@ -250,11 +421,14 @@ export function useOverviewVideos() {
     upName,
     upInfo,
     recommendedCategoryName,
+    recommendedCategory,
+    recommendedCandidates,
     page,
     loading,
+    loadingMore,
     error,
     resetVideoResult,
     searchVideos,
-    changePage,
+    loadNextPage,
   }
 }

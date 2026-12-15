@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { LoaderCircle } from '@lucide/vue'
 
 // 表格只负责展示列、记录和状态，数据请求由页面管理。
 const props = defineProps({
@@ -13,7 +14,10 @@ const props = defineProps({
   virtualThreshold: { type: Number, default: 60 },
   estimatedRowHeight: { type: Number, default: 46 },
   overscan: { type: Number, default: 8 },
+  bottomThreshold: { type: Number, default: 80 },
 })
+
+const emit = defineEmits(['reach-bottom'])
 
 const scrollContainerRef = ref(null)
 const scrollTop = ref(0)
@@ -86,20 +90,33 @@ function updateViewportHeight() {
   }
 }
 
-function handleScroll() {
-  if (!isVirtual.value) {
+function checkReachBottom() {
+  const container = scrollContainerRef.value
+  if (!container || props.rows.length === 0 || props.loading) {
     return
   }
+
+  const remaining = container.scrollHeight - container.scrollTop - container.clientHeight
+  if (remaining <= props.bottomThreshold) {
+    emit('reach-bottom')
+  }
+}
+
+function handleScroll() {
   if (scrollFrameId !== null) {
     return
   }
 
-  // 按刷新帧合并滚动事件，避免高频触发重复计算。
+  // 按刷新帧合并滚动事件，兼顾虚拟滚动位置更新与触底加载检测。
   scrollFrameId = window.requestAnimationFrame(() => {
     scrollFrameId = null
-    if (scrollContainerRef.value) {
+    if (!scrollContainerRef.value) {
+      return
+    }
+    if (isVirtual.value) {
       scrollTop.value = scrollContainerRef.value.scrollTop
     }
+    checkReachBottom()
   })
 }
 
@@ -112,6 +129,16 @@ watch(
       if (scrollContainerRef.value) {
         scrollContainerRef.value.scrollTop = 0
       }
+    }
+
+    // 大屏下若首批数据尚未撑满可视区域，自动通知父组件继续补齐，避免无法滚动触发。
+    if (nextLength > 0) {
+      nextTick(() => {
+        const container = scrollContainerRef.value
+        if (container && container.scrollHeight <= container.clientHeight + props.bottomThreshold) {
+          checkReachBottom()
+        }
+      })
     }
   },
 )
@@ -152,7 +179,9 @@ function formatValue(value) {
 </script>
 
 <template>
-  <div class="data-table-shell" :aria-busy="loading">
+  <div class="data-table-shell" :class="{ 'is-loading': loading }" :aria-busy="loading">
+    <div v-if="loading" class="data-table-progress" aria-hidden="true"></div>
+
     <div
       ref="scrollContainerRef"
       class="data-table-scroll"
@@ -174,10 +203,22 @@ function formatValue(value) {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="loading || error || rows.length === 0">
+          <tr v-if="error">
             <td class="empty-state" :colspan="columnCount">
-              <p v-if="error" class="query-error" role="alert">{{ error }}</p>
-              <p v-else role="status">{{ statusText }}</p>
+              <p class="query-error" role="alert">{{ error }}</p>
+            </td>
+          </tr>
+          <tr v-else-if="loading && rows.length === 0">
+            <td class="empty-state is-loading-cell" :colspan="columnCount">
+              <div class="loading-indicator" role="status" aria-live="polite">
+                <LoaderCircle class="loading-spinner" :size="24" aria-hidden="true" />
+                <span>正在加载数据…</span>
+              </div>
+            </td>
+          </tr>
+          <tr v-else-if="rows.length === 0">
+            <td class="empty-state" :colspan="columnCount">
+              <p role="status">{{ statusText }}</p>
             </td>
           </tr>
           <template v-else>
@@ -199,11 +240,24 @@ function formatValue(value) {
         </tbody>
       </table>
     </div>
+
+    <div
+      v-if="loading && rows.length > 0"
+      class="data-table-overlay"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="loading-pill">
+        <LoaderCircle class="loading-spinner" :size="18" aria-hidden="true" />
+        <span>正在加载…</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .data-table-shell {
+  position: relative;
   display: flex;
   flex: none;
   min-height: 0;
@@ -215,11 +269,92 @@ function formatValue(value) {
   box-shadow: var(--shadow-card);
 }
 
+.data-table-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 6;
+  height: 3px;
+  overflow: hidden;
+  background: var(--overview-accent-soft, #fff1f5);
+}
+
+.data-table-progress::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -35%;
+  width: 35%;
+  background: var(--accent-gradient, linear-gradient(90deg, #fb7299, #00aeec));
+  border-radius: 999px;
+  content: '';
+  animation: table-progress-slide 1.15s ease-in-out infinite;
+}
+
+.data-table-shell.is-loading .data-table-scroll tbody {
+  opacity: 0.55;
+  transition: opacity 0.16s ease;
+}
+
+.data-table-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(1px);
+  pointer-events: none;
+}
+
+.loading-indicator,
+.loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--overview-accent-strong, #e14d79);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.loading-pill {
+  padding: 10px 18px;
+  background: var(--overview-panel, #ffffff);
+  border: 1px solid var(--overview-accent-border, #fecdd9);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+}
+
+.loading-spinner {
+  flex: none;
+  animation: table-spin 0.85s linear infinite;
+}
+
+@keyframes table-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes table-progress-slide {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
 .data-table-scroll {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  max-height: min(64vh, 600px);
+  max-height: max(360px, calc(100vh - 250px));
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
@@ -309,7 +444,7 @@ tbody tr:hover td.row-number {
 
 .data-cell {
   min-width: 130px;
-  max-width: 420px;
+  max-width: 560px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   vertical-align: top;

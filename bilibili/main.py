@@ -312,11 +312,9 @@ def main(argv=None):
     elif args.danmaku:
         DanmakuCrawler(session, page_range=args.page).run()
     elif args.all:
-        VideoInfoCrawler(session).run()
-        SubtitleCrawler(session).run()
-        DanmakuCrawler(session).run()
-        # 评论最慢，放到最后，先拿到其余结果
-        CommentCrawler(session).run()
+        from crawler_for import run_video_all
+
+        run_video_all(session)
 
 
 if __name__ == "__main__":

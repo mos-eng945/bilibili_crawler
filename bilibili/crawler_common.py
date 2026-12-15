@@ -102,10 +102,12 @@ def _print_log_lines(lines):
 
 # 文本清理
 
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
 
 def clean_html_text(value):
     """移除搜索结果标题中的高亮标签。"""
-    text = re.sub(r"<[^>]+>", "", str(value or ""))
+    text = _HTML_TAG_RE.sub("", str(value or ""))
     return html.unescape(text).strip()
 
 
@@ -612,19 +614,67 @@ def run_concurrently(
     return results
 
 
+_NON_RETRYABLE_ERROR_MARKERS = (
+    "code=-404 ",
+    "code=-403 ",
+    "code=62002 ",
+    "code=62004 ",
+    "code=12002 ",
+    "HTTP 404",
+)
+_RATE_LIMIT_ERROR_MARKERS = (
+    "HTTP 412",
+    "HTTP 429",
+    "code=-412 ",
+    "code=-509 ",
+    "code=-799 ",
+    "v_voucher",
+)
+
+
+def _is_non_retryable_error(exc):
+    """判断错误是否属于资源不存在/无权限等无需重试的确定性错误。"""
+    message = str(exc)
+
+    for marker in _NON_RETRYABLE_ERROR_MARKERS:
+        if marker in message:
+            return True
+
+    return False
+
+
+def _is_rate_limit_error(exc):
+    """判断错误是否属于平台限流或风控。"""
+    message = str(exc)
+
+    for marker in _RATE_LIMIT_ERROR_MARKERS:
+        if marker in message:
+            return True
+
+    return False
+
+
 def request_with_retry(
     function: Callable[..., T],
     *args: Any,
     **kwargs: Any,
 ) -> T:
-    """请求失败时短暂等待并重试。"""
+    """请求失败时按错误类型快速失败或退避重试。"""
     for attempt in range(1, SEARCH_RETRY_ATTEMPTS + 1):
         try:
             return function(*args, **kwargs)
-        except RuntimeError:
+        except RuntimeError as exc:
+            if _is_non_retryable_error(exc):
+                raise
+
             if attempt == SEARCH_RETRY_ATTEMPTS:
                 raise
 
-            time.sleep(SEARCH_RETRY_DELAY_SECONDS * attempt)
+            if _is_rate_limit_error(exc):
+                delay = SEARCH_RETRY_DELAY_SECONDS * attempt
+            else:
+                delay = 0.25 * attempt
+
+            time.sleep(delay)
 
     raise RuntimeError("请求重试失败")

@@ -43,13 +43,17 @@ def parse_image_urls(content):
     return urls
 
 
+_WHITESPACE_RE = re.compile(r"[^\S\n]+")
+_NEWLINE_RE = re.compile(r"\n+")
+
+
 def normalize_text(value):
     """把评论文本规范成适合 CSV 的单行内容。"""
     text = str(value or "")
     text = text.replace("\x00", "")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"[^\S\n]+", " ", text)
-    text = re.sub(r"\n+", r"\\n", text)
+    text = _WHITESPACE_RE.sub(" ", text)
+    text = _NEWLINE_RE.sub(r"\\n", text)
     return text.strip()
 
 
@@ -205,9 +209,12 @@ class CommentCrawler:
             if is_end or not next_offset:
                 break
 
-        saved_rows = merge_comment_rows(collected_rows)
-        write_csv(output_path, COMMENT_COLUMNS, saved_rows)
-        saved_count = len(saved_rows)
+        collected_rows.sort(
+            key=lambda row: str(row.get("ctime_text") or ""),
+            reverse=True,
+        )
+        write_csv(output_path, COMMENT_COLUMNS, collected_rows)
+        saved_count = len(collected_rows)
 
         log(
             f"评论已保存：{output_path}，"

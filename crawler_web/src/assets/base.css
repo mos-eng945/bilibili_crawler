@@ -1,47 +1,47 @@
-/* 全站视觉设计变量：以 Bilibili 樱花粉 + 天空青为双点缀色，搭配通透浅色纸感卡片 */
+/* 全站视觉设计变量：清爽的 Bilibili 粉蓝点缀 + 干净白底卡片 */
 :root {
   color-scheme: light;
 
-  --bg: #f5f7fc;
+  --bg: #f6f7fa;
   --surface: #ffffff;
-  --surface-subtle: #f8fafd;
-  --surface-hover: #f1f5fb;
-  --border: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.14);
-  --border-hover: rgba(15, 23, 42, 0.22);
+  --surface-subtle: #f9fafc;
+  --surface-hover: #f2f4f8;
+  --border: #e6e9f0;
+  --border-strong: #d4d9e3;
+  --border-hover: #b6bfd0;
 
-  --text: #1e293b;
+  --text: #1f2937;
   --text-strong: #0f172a;
   --text-muted: #64748b;
   --text-faint: #94a3b8;
 
-  /* 品牌双色：樱花粉为主交互色，天空青为辅助分析色 */
+  /* 品牌主色：Bilibili 樱花粉与天空蓝，清爽纯色不堆发光特效 */
   --accent: #fb7299;
-  --accent-strong: #e14d79;
+  --accent-strong: #e45782;
   --accent-soft: #fff1f5;
   --accent-border: #fecdd9;
-  --accent-gradient: linear-gradient(135deg, #fb7299 0%, #f05685 100%);
+  --accent-gradient: #fb7299;
 
   --cyan: #00aeec;
   --cyan-strong: #0284c7;
   --cyan-soft: #eef9ff;
   --cyan-border: #bae6fd;
 
-  --brand-stripe: linear-gradient(90deg, #fb7299 0%, #ff8fb1 48%, #00aeec 100%);
+  --brand-stripe: linear-gradient(90deg, #fb7299 0%, #00aeec 100%);
 
   --danger: #dc2626;
   --danger-soft: #fef2f2;
   --danger-border: #fecaca;
 
-  --radius: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
 
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -4px rgba(15, 23, 42, 0.05);
-  --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.05), 0 16px 32px -8px rgba(15, 23, 42, 0.08);
-  --shadow-panel: 0 4px 14px rgba(15, 23, 42, 0.05), 0 24px 56px -12px rgba(15, 23, 42, 0.12);
-  --shadow-accent: 0 6px 18px -4px rgba(251, 114, 153, 0.42);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --shadow-card-hover: 0 4px 14px rgba(15, 23, 42, 0.07);
+  --shadow-panel: 0 8px 28px rgba(15, 23, 42, 0.1);
+  --shadow-accent: 0 2px 8px rgba(251, 114, 153, 0.28);
 
   --font-sans: "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", "Segoe UI",
     system-ui, -apple-system, sans-serif;

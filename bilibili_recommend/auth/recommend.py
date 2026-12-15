@@ -446,9 +446,19 @@ def list_up_videos(
         video for video in load_videos(session) if video["mid"] == mid
     ]
     videos.sort(key=lambda item: item["view_count"], reverse=True)
+    up_name = ""
+    face_url = ""
+    follower_count = None
+    if up:
+        up_name = up.up_name or ""
+        face_url = up.face_url or ""
+        follower_count = up.follower_count
+
     return {
         "mid": mid,
-        "up_name": up.up_name if up else "",
+        "up_name": up_name,
+        "face_url": face_url,
+        "follower_count": follower_count,
         "videos": [
             {
                 "bvid": item["bvid"],

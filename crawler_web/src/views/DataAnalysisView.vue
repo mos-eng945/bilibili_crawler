@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@lucide/vue'
 import { getVideoAnalysis } from '@/api'
+import { useAuthStore } from '@/stores'
+import { recordLocalSearchAction } from '@/utils/searchHistoryTime'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import {
@@ -12,6 +14,8 @@ import {
 } from '@/config/analysisFields'
 
 const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
 const searchQuery = ref('')
 const analysisData = shallowRef(null)
 const loading = ref(false)
@@ -70,7 +74,7 @@ function resetAnalysis() {
   error.value = ''
 }
 
-async function searchAnalysis() {
+async function loadAnalysis() {
   if (loading.value) {
     return
   }
@@ -82,6 +86,12 @@ async function searchAnalysis() {
     error.value = '请输入视频 BV 号'
     return
   }
+
+  let currentUsername = ''
+  if (authStore.currentUser && authStore.currentUser.username) {
+    currentUsername = authStore.currentUser.username
+  }
+  recordLocalSearchAction(currentUsername, bvid, '数据分析')
 
   const request = new AbortController()
   activeRequest = request
@@ -104,12 +114,23 @@ async function searchAnalysis() {
   }
 }
 
+function goToVideoQuery() {
+  const bvid = searchQuery.value.trim()
+  if (!bvid) {
+    error.value = '请输入视频 BV 号'
+    return
+  }
+
+  error.value = ''
+  router.push({ path: '/video', query: { bvid } })
+}
+
 watch(() => route.query.bvid, (bvid) => {
   resetAnalysis()
   searchQuery.value = ''
   if (typeof bvid === 'string' && bvid.trim()) {
     searchQuery.value = bvid.trim()
-    searchAnalysis()
+    loadAnalysis()
   }
 }, { immediate: true })
 
@@ -121,7 +142,7 @@ onBeforeUnmount(resetAnalysis)
     <header class="overview-header">
       <h1 id="analysis-title">数据分析</h1>
     </header>
-    <form class="data-search" role="search" @submit.prevent="searchAnalysis">
+    <form class="data-search" role="search" @submit.prevent="goToVideoQuery">
       <Search :size="16" aria-hidden="true" />
       <label class="sr-only" for="analysis-bvid">视频 BV 号</label>
       <input

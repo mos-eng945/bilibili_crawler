@@ -1,7 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import brandImage from '@/assets/brand.svg'
-import MediaPreviewDialog from '@/components/MediaPreviewDialog.vue'
+import { computed } from 'vue'
 
 const props = defineProps({
   upInfo: {
@@ -10,21 +8,35 @@ const props = defineProps({
   },
 })
 
-const avatarFailed = ref(false)
-const previewOpen = ref(false)
-
-watch(
-  () => props.upInfo.faceUrl,
-  () => {
-    avatarFailed.value = false
-  },
-)
-
-const avatarSource = computed(() => {
-  if (!avatarFailed.value && props.upInfo.faceUrl) {
-    return props.upInfo.faceUrl
+const normalizedMid = computed(() => {
+  if (props.upInfo.mid === null || props.upInfo.mid === undefined) {
+    return ''
   }
-  return brandImage
+  return String(props.upInfo.mid).trim()
+})
+
+const spaceUrl = computed(() => {
+  if (!normalizedMid.value) {
+    return ''
+  }
+  return `https://space.bilibili.com/${normalizedMid.value}`
+})
+
+const normalizedFaceUrl = computed(() => {
+  if (!props.upInfo.faceUrl) {
+    return ''
+  }
+  const url = String(props.upInfo.faceUrl).trim()
+  if (!url) {
+    return ''
+  }
+  if (url.startsWith('//')) {
+    return `https:${url}`
+  }
+  if (url.startsWith('http://')) {
+    return `https://${url.slice(7)}`
+  }
+  return url
 })
 
 const displayName = computed(() => {
@@ -53,31 +65,12 @@ const videoCountText = computed(() => {
 
 <template>
   <article class="up-card" aria-label="UP 主信息">
-    <button
-      class="up-card__avatar"
-      type="button"
-      :aria-label="'查看 ' + displayName + ' 头像与地址'"
-      title="点击查看头像与地址"
-      @click="previewOpen = true"
-    >
-      <img
-        :src="avatarSource"
-        :alt="displayName + ' 头像'"
-        width="64"
-        height="64"
-        loading="lazy"
-        decoding="async"
-        referrerpolicy="no-referrer"
-        @error="avatarFailed = true"
-      />
-    </button>
-
     <div class="up-card__body">
       <h2 class="up-card__name">{{ displayName }}</h2>
       <dl class="up-card__stats">
         <div>
           <dt>MID</dt>
-          <dd>{{ upInfo.mid }}</dd>
+          <dd>{{ normalizedMid || '—' }}</dd>
         </div>
         <div>
           <dt>粉丝数</dt>
@@ -87,17 +80,34 @@ const videoCountText = computed(() => {
           <dt>已收录视频</dt>
           <dd>{{ videoCountText }}</dd>
         </div>
+        <div v-if="spaceUrl">
+          <dt>主页地址</dt>
+          <dd>
+            <a
+              class="up-card__link"
+              :href="spaceUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ spaceUrl }}
+            </a>
+          </dd>
+        </div>
+        <div v-if="normalizedFaceUrl">
+          <dt>头像地址</dt>
+          <dd>
+            <a
+              class="up-card__link"
+              :href="normalizedFaceUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ normalizedFaceUrl }}
+            </a>
+          </dd>
+        </div>
       </dl>
     </div>
-
-    <MediaPreviewDialog
-      v-if="previewOpen"
-      :open="previewOpen"
-      :title="displayName + ' 头像'"
-      :src="upInfo.faceUrl || ''"
-      :alt="displayName + ' 头像'"
-      @close="previewOpen = false"
-    />
   </article>
 </template>
 
@@ -105,36 +115,10 @@ const videoCountText = computed(() => {
 .up-card {
   display: flex;
   align-items: center;
-  gap: 18px;
   padding: 16px 20px;
   background: var(--index-panel, #ffffff);
   border: 1px solid var(--index-border, rgba(15, 23, 42, 0.08));
   border-radius: 14px;
-}
-
-.up-card__avatar {
-  flex: none;
-  width: 64px;
-  height: 64px;
-  padding: 0;
-  overflow: hidden;
-  background: var(--accent-soft, #fff1f5);
-  border: 2px solid var(--index-border, rgba(15, 23, 42, 0.08));
-  border-radius: 50%;
-  cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease;
-}
-
-.up-card__avatar:hover {
-  transform: scale(1.04);
-  border-color: var(--index-accent, #fb7299);
-}
-
-.up-card__avatar img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .up-card__body {
@@ -161,9 +145,11 @@ const videoCountText = computed(() => {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 
 .up-card__stats dt {
+  flex: none;
   color: var(--index-muted, #64748b);
   font-size: 12px;
 }
@@ -173,5 +159,15 @@ const videoCountText = computed(() => {
   color: var(--index-text, #0f172a);
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.up-card__link {
+  color: var(--accent-strong, #e14d79);
+  text-decoration: none;
+}
+
+.up-card__link:hover {
+  text-decoration: underline;
 }
 </style>

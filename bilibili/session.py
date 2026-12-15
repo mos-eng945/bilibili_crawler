@@ -4,6 +4,7 @@ cookie、WBI 密钥、视频信息和输出目录都按需获取并缓存，避�
 视频的多个采集任务重复读盘、重复请求。
 """
 
+import threading
 from pathlib import Path
 
 from bilibili_api import (
@@ -41,21 +42,24 @@ def get_video_dir(video_info, output_root=None):
 
 
 class Session:
-    """共享登录态；`cookie` 和 `mixin_key` 只获取一次。"""
+    """共享登录态；`cookie` 和 `mixin_key` 只获取一次（线程安全）。"""
 
-    def __init__(self, state=None):
+    def __init__(self, state=None, cookie=None, mixin_key=None):
+        self._lock = threading.Lock()
         self._state = state  # 登录状态字典；None 表示还没读 bilibili_state.json
-        self._cookie = None  # 缓存拼好的 Cookie 请求头
-        self._mixin_key = None  # 缓存 WBI 签名密钥
+        self._cookie = cookie  # 缓存拼好的 Cookie 请求头
+        self._mixin_key = mixin_key  # 缓存 WBI 签名密钥
 
     @property
     def cookie(self):
         # 第一次访问才读登录状态并拼 Cookie，之后直接用缓存
         if self._cookie is None:
-            if self._state is None:
-                self._state = load_state()
+            with self._lock:
+                if self._cookie is None:
+                    if self._state is None:
+                        self._state = load_state()
 
-            self._cookie = get_cookie_header(self._state)
+                    self._cookie = get_cookie_header(self._state)
 
         return self._cookie
 
@@ -63,16 +67,18 @@ class Session:
     def mixin_key(self):
         # 第一次访问才请求 nav 接口计算密钥，之后直接用缓存
         if self._mixin_key is None:
-            self._mixin_key = request_with_retry(
-                get_wbi_mixin_key,
-                self.cookie,
-            )
+            with self._lock:
+                if self._mixin_key is None:
+                    self._mixin_key = request_with_retry(
+                        get_wbi_mixin_key,
+                        self.cookie,
+                    )
 
         return self._mixin_key
 
 
 class VideoSession(Session):
-    """单个视频的上下文；视频信息和输出目录只获取一次。
+    """单个视频的上下文；视频信息和输出目录只获取一次（线程安全）。
 
     自己维护的属性：
         bvid: 当前视频的 BV 号。
@@ -90,24 +96,39 @@ class VideoSession(Session):
         mixin_key: WBI 签名密钥，首次访问时计算并缓存。
     """
 
-    def __init__(self, bvid, state=None, output_root=None):
-        super().__init__(state)  # 初始化父类的 _state、_cookie、_mixin_key
+    def __init__(
+        self,
+        bvid,
+        state=None,
+        output_root=None,
+        cookie=None,
+        mixin_key=None,
+        video_info=None,
+        up_follower_count=None,
+    ):
+        super().__init__(
+            state,
+            cookie=cookie,
+            mixin_key=mixin_key,
+        )  # 初始化父类的 _state、_cookie、_mixin_key
         self.bvid = bvid
         self._output_root = output_root
         self.structured_output = output_root is not None
-        self._video_info = None
-        self._up_follower_count = None
+        self._video_info = video_info
+        self._up_follower_count = up_follower_count
         self._video_dir = None
 
     @property
     def video_info(self):
         """视频主体信息，为空时直接报错。"""
         if self._video_info is None:
-            self._video_info = request_with_retry(
-                get_video_info,
-                self.bvid,
-                self.cookie,
-            )
+            with self._lock:
+                if self._video_info is None:
+                    self._video_info = request_with_retry(
+                        get_video_info,
+                        self.bvid,
+                        self.cookie,
+                    )
 
         if not self._video_info:
             raise RuntimeError(
@@ -120,15 +141,17 @@ class VideoSession(Session):
     def up_follower_count(self):
         """UP 主粉丝数。"""
         if self._up_follower_count is None:
-            owner = self.video_info.get("owner") or {}  # 视频信息里的 UP 主信息
-            mid = owner.get("mid")
+            with self._lock:
+                if self._up_follower_count is None:
+                    owner = self.video_info.get("owner") or {}  # 视频信息里的 UP 主信息
+                    mid = owner.get("mid")
 
-            if mid:
-                self._up_follower_count = request_with_retry(
-                    get_up_follower_count,
-                    mid,
-                    self.cookie,
-                )
+                    if mid:
+                        self._up_follower_count = request_with_retry(
+                            get_up_follower_count,
+                            mid,
+                            self.cookie,
+                        )
 
         return self._up_follower_count
 
@@ -136,10 +159,12 @@ class VideoSession(Session):
     def video_dir(self):
         # 目录名依赖视频标题和 UP 主，只计算一次
         if self._video_dir is None:
-            self._video_dir = get_video_dir(
-                self.video_info,
-                self._output_root,
-            )
+            with self._lock:
+                if self._video_dir is None:
+                    self._video_dir = get_video_dir(
+                        self.video_info,
+                        self._output_root,
+                    )
 
         return self._video_dir
 

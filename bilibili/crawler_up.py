@@ -245,7 +245,13 @@ class UpVideosCrawler:
         if self.detail_workers > SEARCH_MAX_WORKERS:
             self.detail_workers = SEARCH_MAX_WORKERS
 
-    def crawl_details(self, bvids, output_root=None):
+    def crawl_details(
+        self,
+        bvids,
+        output_root=None,
+        prefetched_infos=None,
+        prefetched_followers=None,
+    ):
         """按配置并发采集 BVID 的信息、字幕、弹幕和一级评论。"""
         if output_root is None:
             output_root = self.output_root
@@ -258,6 +264,8 @@ class UpVideosCrawler:
             self.session,
             output_root=output_root,
             workers=self.detail_workers,
+            prefetched_infos=prefetched_infos,
+            prefetched_followers=prefetched_followers,
         )
 
     def run(self):
@@ -320,6 +328,19 @@ class UpVideosCrawler:
         )
 
         if self.with_details and bvids:
-            self.crawl_details(bvids, output_dir / "视频详情")
+            prefetched_infos = {}
+            prefetched_followers = {}
+
+            for bvid, info in zip(bvids, video_infos):
+                if info:
+                    prefetched_infos[bvid] = info
+                prefetched_followers[bvid] = follower_count
+
+            self.crawl_details(
+                bvids,
+                output_dir / "视频详情",
+                prefetched_infos=prefetched_infos,
+                prefetched_followers=prefetched_followers,
+            )
 
         return output_path

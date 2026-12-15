@@ -1,5 +1,6 @@
 """读取爬虫 CSV 资源中的 BVID。"""
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from pathlib import Path
 
@@ -54,19 +55,61 @@ def get_all_bvids(output_root=None):
     return bvids
 
 
+def run_video_all(video_session, page_range=None, language=None):
+    """并行执行单个视频的信息、字幕、弹幕和一级评论采集。"""
+    from crawler_comment import CommentCrawler
+    from crawler_dm import DanmakuCrawler
+    from crawler_info import VideoInfoCrawler
+    from crawler_subtitle import SubtitleCrawler
+
+    # 先预热共享的 video_info、目录、cookie 和 mixin_key，避免 4 个子任务重复初始化
+    _ = video_session.video_info
+    _ = video_session.video_dir
+    _ = video_session.cookie
+    _ = video_session.mixin_key
+
+    subtasks = [
+        VideoInfoCrawler(video_session).run,
+        SubtitleCrawler(
+            video_session,
+            page_range=page_range,
+            language=language,
+        ).run,
+        DanmakuCrawler(
+            video_session,
+            page_range=page_range,
+        ).run,
+        CommentCrawler(video_session).run,
+    ]
+
+    with ThreadPoolExecutor(max_workers=len(subtasks)) as executor:
+        futures = [executor.submit(task) for task in subtasks]
+        first_error = None
+
+        for future in futures:
+            try:
+                future.result()
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+
+        if first_error is not None:
+            raise first_error
+
+
 def _crawl_one_bvid(
     bvid,
     session_state,
     output_root,
     page_range,
     language,
+    cookie=None,
+    mixin_key=None,
+    video_info=None,
+    up_follower_count=None,
 ):
     """采集单个 BVID，失败时返回错误信息。"""
-    from crawler_comment import CommentCrawler
     from crawler_common import log
-    from crawler_dm import DanmakuCrawler
-    from crawler_info import VideoInfoCrawler
-    from crawler_subtitle import SubtitleCrawler
     from session import VideoSession
 
     log(f"{bvid} 全部采集")
@@ -76,18 +119,16 @@ def _crawl_one_bvid(
             bvid,
             session_state,
             output_root=output_root,
+            cookie=cookie,
+            mixin_key=mixin_key,
+            video_info=video_info,
+            up_follower_count=up_follower_count,
         )
-        VideoInfoCrawler(video_session).run()
-        SubtitleCrawler(
+        run_video_all(
             video_session,
             page_range=page_range,
             language=language,
-        ).run()
-        DanmakuCrawler(
-            video_session,
-            page_range=page_range,
-        ).run()
-        CommentCrawler(video_session).run()
+        )
     except Exception as exc:
         log(f"{bvid} 精爬失败：{exc}")
         return bvid, str(exc)
@@ -103,6 +144,8 @@ def crawl_bvids(
     workers=None,
     page_range=None,
     language=None,
+    prefetched_infos=None,
+    prefetched_followers=None,
 ):
     """并发采集多个 BVID 的信息、字幕、弹幕和一级评论。"""
     from crawler_common import (
@@ -132,6 +175,18 @@ def crawl_bvids(
         return []
 
     session_state = getattr(session, "_state", None)
+    shared_cookie = getattr(session, "cookie", None)
+    shared_mixin_key = getattr(session, "mixin_key", None)
+
+    if prefetched_infos is None:
+        info_map = {}
+    else:
+        info_map = prefetched_infos
+
+    if prefetched_followers is None:
+        follower_map = {}
+    else:
+        follower_map = prefetched_followers
 
     if workers is None:
         workers = DETAIL_DEFAULT_WORKERS
@@ -164,6 +219,10 @@ def crawl_bvids(
                 output_root,
                 page_range,
                 language,
+                cookie=shared_cookie,
+                mixin_key=shared_mixin_key,
+                video_info=info_map.get(bvid),
+                up_follower_count=follower_map.get(bvid),
             )
         finally:
             clear_log_prefix()

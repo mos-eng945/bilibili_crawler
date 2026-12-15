@@ -9,11 +9,11 @@ Bilibili 字幕下载器。
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
-import urllib.request
 
 from bilibili_api import (
-    USER_AGENT,
+    _request,
     get_player_subtitles,
 )
 from config import DEFAULT_BVID, parse_page_range
@@ -21,25 +21,18 @@ from crawler_common import log, request_with_retry, safe_filename, write_json
 from login import ensure_login
 from session import VideoSession
 
+SUBTITLE_PAGE_WORKERS = 4
+
 
 def download_subtitle_json(url, cookie):
-    """下载字幕正文 JSON。"""
+    """下载字幕正文 JSON（复用长连接和 gzip 压缩）。"""
     if url.startswith("//"):
         url = f"https:{url}"
 
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Cookie": cookie,
-            "User-Agent": USER_AGENT,
-            "Referer": "https://www.bilibili.com/",
-        },
-    )
-
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return json.load(response)
-    except (OSError, json.JSONDecodeError) as exc:
+        _, response_body = _request(url, cookie)
+        return json.loads(response_body)
+    except (RuntimeError, OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"字幕文件下载失败：{url}") from exc
 
 
@@ -128,69 +121,100 @@ class SubtitleCrawler:
         self.page_range = page_range
         self.language = language
 
+    def _download_page(self, page, bvid, video_dir, cookie, mixin_key):
+        """采集单个分 P 的所有匹配字幕，返回保存条数。"""
+        current_page = page.get("page", 1)
+        cid = page.get("cid")
+        part = page.get("part", "")
+
+        if not cid:
+            log(f"跳过 P{current_page}：没有 cid")
+            return 0
+
+        subtitle_items = request_with_retry(
+            get_player_subtitles,
+            bvid,
+            cid,
+            cookie,
+            mixin_key,
+        )
+
+        if self.language:
+            filtered_items = []
+
+            for item in subtitle_items:
+                if item.get("lan") == self.language:
+                    filtered_items.append(item)
+
+            subtitle_items = filtered_items
+
+        if not subtitle_items:
+            log(f"P{current_page} 没有找到可下载字幕")
+            return 0
+
+        log(f"P{current_page} 找到 {len(subtitle_items)} 条字幕")
+        downloaded = 0
+
+        for subtitle_item in subtitle_items:
+            subtitle_url = subtitle_item.get("subtitle_url")
+
+            if not subtitle_url:
+                log(f"跳过 {subtitle_item.get('lan')}：没有字幕地址")
+                continue
+
+            subtitle_data = request_with_retry(
+                download_subtitle_json,
+                subtitle_url,
+                cookie,
+            )
+            json_path, srt_path = save_subtitle(
+                video_dir,
+                bvid,
+                cid,
+                current_page,
+                part,
+                subtitle_item,
+                subtitle_data,
+                structured_output=self.session.structured_output,
+            )
+
+            downloaded += 1
+            log(f"已保存：{json_path.name}")
+            log(f"已保存：{srt_path.name}")
+
+        return downloaded
+
     def run(self):
         bvid = self.session.bvid
         pages = self.session.pages(self.page_range)
         video_dir = self.session.video_dir
-        downloaded = 0
+        cookie = self.session.cookie
+        mixin_key = self.session.mixin_key
 
-        for page in pages:
-            current_page = page.get("page", 1)
-            cid = page.get("cid")
-            part = page.get("part", "")
-
-            if not cid:
-                log(f"跳过 P{current_page}：没有 cid")
-                continue
-
-            subtitle_items = request_with_retry(
-                get_player_subtitles,
-                bvid,
-                cid,
-                self.session.cookie,
-                self.session.mixin_key,
-            )
-
-            if self.language:
-                filtered_items = []
-
-                for item in subtitle_items:
-                    if item.get("lan") == self.language:
-                        filtered_items.append(item)
-
-                subtitle_items = filtered_items
-
-            if not subtitle_items:
-                log(f"P{current_page} 没有找到可下载字幕")
-                continue
-
-            log(f"P{current_page} 找到 {len(subtitle_items)} 条字幕")
-
-            for subtitle_item in subtitle_items:
-                subtitle_url = subtitle_item.get("subtitle_url")
-
-                if not subtitle_url:
-                    log(f"跳过 {subtitle_item.get('lan')}：没有字幕地址")
-                    continue
-
-                subtitle_data = download_subtitle_json(
-                    subtitle_url,
-                    self.session.cookie,
-                )
-                json_path, srt_path = save_subtitle(
-                    video_dir,
+        if len(pages) <= 1:
+            downloaded = 0
+            for page in pages:
+                downloaded += self._download_page(
+                    page,
                     bvid,
-                    cid,
-                    current_page,
-                    part,
-                    subtitle_item,
-                    subtitle_data,
-                    structured_output=self.session.structured_output,
+                    video_dir,
+                    cookie,
+                    mixin_key,
+                )
+        else:
+            worker_count = min(SUBTITLE_PAGE_WORKERS, len(pages))
+
+            def run_page(page):
+                return self._download_page(
+                    page,
+                    bvid,
+                    video_dir,
+                    cookie,
+                    mixin_key,
                 )
 
-                downloaded += 1
-                log(f"已保存：{json_path.name}")
-                log(f"已保存：{srt_path.name}")
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                downloaded = sum(executor.map(run_page, pages))
 
         log(f"下载完成，共保存 {downloaded} 条字幕")
 

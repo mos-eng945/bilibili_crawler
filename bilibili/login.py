@@ -13,9 +13,6 @@ import os
 import time
 import urllib.request
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import sync_playwright
-
 from config import STATE_FILE
 
 BROWSER_CHANNELS = (
@@ -26,6 +23,8 @@ BROWSER_CHANNELS = (
 
 def launch_browser(playwright, headless=False):
     """优先使用本机浏览器，缺失时回退到 Playwright Chromium。"""
+    from playwright.sync_api import Error as PlaywrightError
+
     for channel, label in BROWSER_CHANNELS:
         try:
             browser = playwright.chromium.launch(
@@ -147,7 +146,20 @@ def check_login_online(state):
     except (OSError, ValueError) as exc:
         raise RuntimeError("无法验证 Bilibili 登录状态，请检查网络后重试") from exc
 
-    return data.get("data", {}).get("isLogin") is True
+    nav_data = data.get("data") or {}
+
+    if nav_data.get("isLogin") is True:
+        # 复用登录验证返回的 nav 数据预热 WBI 密钥缓存，省去后续重复请求 nav
+        try:
+            from bilibili_api import _cache_wbi_mixin_key
+
+            _cache_wbi_mixin_key(cookie_header, nav_data)
+        except Exception:
+            pass
+
+        return True
+
+    return False
 
 
 # =========================
@@ -155,6 +167,8 @@ def check_login_online(state):
 # =========================
 def login():
     """打开浏览器，人工登录，验证有效后把 cookie 存到 STATE_FILE"""
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as p:
         browser = launch_browser(p, headless=False)
 

@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import OverviewToolbar from '@/components/OverviewToolbar.vue'
-import PaginationBar from '@/components/PaginationBar.vue'
+import RecommendWeightsPanel from '@/components/RecommendWeightsPanel.vue'
 import UpProfileCard from '@/components/UpProfileCard.vue'
 import VideoLinks from '@/components/VideoLinks.vue'
 import { useOverviewVideos } from '@/composables/useOverviewVideos'
@@ -19,8 +19,11 @@ const overviewStore = useOverviewStore()
 const {
   selectedCategory,
   searchQuery,
+  upMidQuery,
   categoryId,
   sortBy,
+  durationPreset,
+  recommendWeights,
   learningCategories,
   categoriesLoading,
   categoryError,
@@ -32,20 +35,46 @@ const {
   totalCount,
   hasMore,
   upInfo,
-  recommendedCategoryName,
-  page,
   loading,
+  loadingMore,
   error,
   resetVideoResult,
   searchVideos,
-  changePage,
+  loadNextPage,
 } = useOverviewVideos()
+
+const pageTitle = computed(() => {
+  if (selectedCategory.value === 'search') {
+    return '推荐'
+  }
+  if (selectedCategory.value === 'up') {
+    return 'UP 主'
+  }
+  return '全部'
+})
 
 const searchPlaceholder = computed(() => {
   if (selectedCategory.value === 'up') {
     return '输入 UP 主 MID'
   }
   return '输入学习关键词获取推荐'
+})
+
+// “关键词搜索”和“UP 主”各自维护独立输入值，切换标签时互不干扰。
+const activeSearchInput = computed({
+  get() {
+    if (selectedCategory.value === 'up') {
+      return upMidQuery.value
+    }
+    return searchQuery.value
+  },
+  set(value) {
+    if (selectedCategory.value === 'up') {
+      upMidQuery.value = value
+      return
+    }
+    searchQuery.value = value
+  },
 })
 
 // 各列表接口返回字段不同，只保留当前类型实际提供的列。
@@ -56,7 +85,10 @@ const columns = computed(() => {
     if (selectedCategory.value === 'search' && column.key === 'view_count') {
       continue
     }
-    if (selectedCategory.value !== 'search' && column.key === 'relevance_score') {
+    if (
+      selectedCategory.value !== 'search'
+      && (column.key === 'relevance_score' || column.key === 'score_detail')
+    ) {
       continue
     }
     if (selectedCategory.value === 'up' && column.key === 'up_name') {
@@ -68,25 +100,79 @@ const columns = computed(() => {
   return visibleColumns
 })
 
+const showEmptyFallback = computed(() => {
+  if (selectedCategory.value !== 'search') {
+    return false
+  }
+  if (!hasResult.value || loading.value || error.value) {
+    return false
+  }
+  return rows.value.length === 0
+})
+
 let lastQuerySignature = ''
 
 function buildQuerySignature() {
   return JSON.stringify([
     selectedCategory.value,
-    searchQuery.value.trim(),
+    activeSearchInput.value.trim(),
     categoryId.value,
     sortBy.value,
+    durationPreset.value,
+    recommendWeights.value,
   ])
 }
 
-function handleSearch() {
+function handleSearch(options = {}) {
   lastQuerySignature = buildQuerySignature()
   return searchVideos({
     type: selectedCategory.value,
-    text: searchQuery.value.trim(),
+    text: activeSearchInput.value.trim(),
     categoryId: categoryId.value,
     sortBy: sortBy.value,
+    durationPreset: durationPreset.value,
+    weights: recommendWeights.value,
+    learningCategories: learningCategories.value,
+    recordHistory: Boolean(options.recordHistory),
   }, searchPlaceholder.value)
+}
+
+// 仅在用户主动提交搜索表单时记录搜索历史；改筛选、翻页、切页回显不重复记录。
+function handleSubmitSearch() {
+  return handleSearch({ recordHistory: true })
+}
+
+function handleFilterChange() {
+  if (selectedCategory.value === 'all') {
+    handleSearch()
+    return
+  }
+
+  if (activeSearchInput.value.trim()) {
+    handleSearch()
+  }
+}
+
+function handleSearchInAllDirections() {
+  categoryId.value = 'other'
+  if (searchQuery.value.trim()) {
+    handleSearch()
+  }
+}
+
+function handleResetDuration() {
+  durationPreset.value = 'all'
+  if (searchQuery.value.trim()) {
+    handleSearch()
+  }
+}
+
+function formatDetailScore(value) {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) {
+    return '-'
+  }
+  return `${Math.round(numeric * 100)}`
 }
 
 function applyCategorySelection(category) {
@@ -100,10 +186,24 @@ function applyCategorySelection(category) {
 
     if (category === 'all') {
       handleSearch()
-    } else if (searchQuery.value.trim()) {
+    } else if (activeSearchInput.value.trim()) {
       handleSearch()
     }
   }
+}
+
+const loadedStatusText = computed(() => {
+  if (typeof totalCount.value === 'number' && Number.isFinite(totalCount.value)) {
+    return `已加载 ${rows.value.length} / ${totalCount.value} 条`
+  }
+  return `已加载 ${rows.value.length} 条`
+})
+
+function handleReachBottom() {
+  if (loading.value || loadingMore.value || !hasMore.value || error.value) {
+    return
+  }
+  loadNextPage()
 }
 
 function retryLoadCategories() {
@@ -130,7 +230,7 @@ onMounted(() => {
 
   if (selectedCategory.value === 'all') {
     handleSearch()
-  } else if (searchQuery.value.trim()) {
+  } else if (activeSearchInput.value.trim()) {
     handleSearch()
   }
 })
@@ -144,7 +244,7 @@ onActivated(() => {
 
   if (selectedCategory.value === 'all') {
     handleSearch()
-  } else if (searchQuery.value.trim()) {
+  } else if (activeSearchInput.value.trim()) {
     handleSearch()
   }
 })
@@ -153,19 +253,28 @@ onActivated(() => {
 <template>
   <section class="overview" aria-labelledby="overview-title">
     <header class="overview-header">
-      <h1 id="overview-title">数据概览</h1>
+      <h1 id="overview-title">{{ pageTitle }}</h1>
     </header>
 
     <OverviewToolbar
       v-model:category-id="categoryId"
       v-model:sort-by="sortBy"
-      v-model:search-query="searchQuery"
+      v-model:duration-preset="durationPreset"
+      v-model:search-query="activeSearchInput"
       :selected-category="selectedCategory"
       :learning-categories="learningCategories"
       :search-placeholder="searchPlaceholder"
       :loading="loading"
       :categories-loading="categoriesLoading"
-      @submit="handleSearch"
+      @submit="handleSubmitSearch"
+      @filter-change="handleFilterChange"
+    />
+
+    <RecommendWeightsPanel
+      v-if="selectedCategory === 'search'"
+      v-model:weights="recommendWeights"
+      :loading="loading"
+      @apply="handleFilterChange"
     />
 
     <p v-if="categoryError && selectedCategory !== 'up'" class="query-error" role="alert">
@@ -176,25 +285,109 @@ onActivated(() => {
     </p>
     <p v-if="error" class="query-error" role="alert">{{ error }}</p>
     <UpProfileCard v-if="selectedCategory === 'up' && upInfo" :up-info="upInfo" />
-    <p v-if="recommendedCategoryName" class="query-note">推荐方向：{{ recommendedCategoryName }}</p>
 
-    <DataTable :columns="columns" :rows="rows" :loading="loading" empty-text="暂无查询结果">
+    <section v-if="showEmptyFallback" class="empty-fallback" aria-label="放宽推荐条件">
+      <p>当前方向或时长条件下暂无匹配视频，可以尝试放宽筛选范围：</p>
+      <div class="empty-fallback__actions">
+        <button
+          v-if="categoryId !== 'other'"
+          type="button"
+          class="query-button"
+          :disabled="loading"
+          @click="handleSearchInAllDirections"
+        >
+          在全部方向中搜索
+        </button>
+        <button
+          v-if="durationPreset !== 'all'"
+          type="button"
+          class="query-button"
+          :disabled="loading"
+          @click="handleResetDuration"
+        >
+          重置时长筛选
+        </button>
+      </div>
+    </section>
+
+    <DataTable
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      empty-text="暂无查询结果"
+      @reach-bottom="handleReachBottom"
+    >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
+      </template>
+      <template #cell-score_detail="{ row }">
+        <div v-if="row.detail" class="score-detail">
+          <span class="score-detail__item">相关 {{ formatDetailScore(row.detail.similarity) }}</span>
+          <span class="score-detail__item">热度 {{ formatDetailScore(row.detail.popularity) }}</span>
+          <span class="score-detail__item">弹幕 {{ formatDetailScore(row.detail.sentiment) }}</span>
+          <span class="score-detail__item">评论 {{ formatDetailScore(row.detail.comment_quality) }}</span>
+        </div>
+        <span v-else>-</span>
       </template>
       <template #cell-actions="{ row }">
         <VideoLinks :bvid="row.bvid" />
       </template>
     </DataTable>
 
-    <PaginationBar
-      v-if="hasResult"
-      :page="page"
-      :has-more="hasMore"
-      :total-count="totalCount"
-      :show-pagination="selectedCategory !== 'up'"
-      :loading="loading"
-      @change="changePage"
-    />
+    <footer v-if="hasResult" class="result-footer">
+      <span role="status">{{ loadedStatusText }}</span>
+    </footer>
   </section>
 </template>
+
+<style scoped>
+.score-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-detail__item {
+  padding: 2px 7px;
+  color: var(--overview-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--overview-surface);
+  border: 1px solid var(--overview-border);
+  border-radius: 6px;
+}
+
+.empty-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--overview-accent-soft);
+  border: 1px solid var(--overview-accent-border);
+  border-radius: 14px;
+}
+
+.empty-fallback p {
+  margin: 0;
+  color: var(--overview-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.empty-fallback__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.empty-fallback__actions .query-button {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12px;
+  background: var(--overview-panel);
+}
+</style>

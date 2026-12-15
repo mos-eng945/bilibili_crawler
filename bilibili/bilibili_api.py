@@ -1,14 +1,14 @@
 """Bilibili 公共接口、WBI 签名和输出路径工具。"""
 
+import gzip
 import hashlib
 import http.client
 import json
 import threading
 import time
 import urllib.parse
+import zlib
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
 
 from login import get_cookie_header, launch_browser, load_state
 
@@ -104,39 +104,204 @@ _THREAD_LOCAL = (
     threading.local()
 )  # 线程本地存储,保证每个线程都有自己的连接对象，避免多线程环境下的连接冲突
 
+# 跨线程共享的轻量缓存：减少重复请求 nav（WBI 密钥）和 UP 主粉丝数
+_CACHE_LOCK = threading.Lock()
+_WBI_KEY_CACHE = {}
+_WBI_KEY_TTL_SECONDS = 1800
+_FOLLOWER_COUNT_CACHE = {}
+_FOLLOWER_COUNT_TTL_SECONDS = 600
 
-def _close_thread_connection():
-    """关闭当前线程缓存的 HTTP 连接。"""
 
-    # 没存过，所以用 getattr 取，取不到按 None 处理。
-    connection = getattr(_THREAD_LOCAL, "connection", None)
+class _AdaptiveRateLimiter:
+    """自适应限速器：正常时高吞吐放行，遇到风控/限流自动退避并逐步恢复。"""
+
+    def __init__(self, initial_interval=0.0, max_interval=1.5):
+        self._lock = threading.Lock()
+        self._interval = float(initial_interval)
+        self._max_interval = float(max_interval)
+        self._next_allowed_time = 0.0
+        self._success_streak = 0
+
+    def acquire(self):
+        """在需要限速时等待到允许发请求的时刻。"""
+        wait_seconds = 0.0
+
+        with self._lock:
+            if self._interval > 0:
+                now = time.monotonic()
+
+                if now < self._next_allowed_time:
+                    wait_seconds = self._next_allowed_time - now
+                    self._next_allowed_time += self._interval
+                else:
+                    self._next_allowed_time = now + self._interval
+
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+
+    def record_success(self):
+        """连续成功后逐步降低退避间隔，恢复吞吐。"""
+        with self._lock:
+            if self._interval <= 0:
+                return
+
+            self._success_streak += 1
+
+            if self._success_streak >= 10:
+                self._interval = self._interval * 0.7
+                if self._interval < 0.02:
+                    self._interval = 0.0
+                self._success_streak = 0
+
+    def record_rate_limit(self):
+        """遇到 412/429/风控时提高请求间隔。"""
+        with self._lock:
+            self._success_streak = 0
+
+            if self._interval <= 0:
+                self._interval = 0.15
+            else:
+                self._interval = min(self._interval * 2.0, self._max_interval)
+
+            self._next_allowed_time = time.monotonic() + self._interval
+
+
+_RATE_LIMITER = _AdaptiveRateLimiter()
+
+
+def clear_api_caches():
+    """清空 WBI 密钥和粉丝数内存缓存（主要用于测试或切换账号）。"""
+    with _CACHE_LOCK:
+        _WBI_KEY_CACHE.clear()
+        _FOLLOWER_COUNT_CACHE.clear()
+
+
+def _cache_wbi_mixin_key(cookie, nav_data):
+    """从 nav 响应中提取并缓存 WBI mixin_key，返回提取到的密钥或 None。"""
+    wbi_img = nav_data.get("wbi_img") or {}
+    img_url = wbi_img.get("img_url", "")
+    sub_url = wbi_img.get("sub_url", "")
+
+    img_key = Path(urllib.parse.urlparse(img_url).path).stem
+    sub_key = Path(urllib.parse.urlparse(sub_url).path).stem
+
+    if not img_key or not sub_key:
+        return None
+
+    raw_key = img_key + sub_key
+    mixin_key = "".join(raw_key[index] for index in MIXIN_KEY_ENC_TAB)[:32]
+    cookie_digest = hashlib.sha256(str(cookie or "").encode("utf-8")).hexdigest()
+
+    with _CACHE_LOCK:
+        _WBI_KEY_CACHE[cookie_digest] = (
+            mixin_key,
+            time.monotonic() + _WBI_KEY_TTL_SECONDS,
+        )
+
+    return mixin_key
+
+
+def _get_cached_wbi_mixin_key(cookie):
+    """读取未过期的 WBI mixin_key 缓存，未命中返回 None。"""
+    cookie_digest = hashlib.sha256(str(cookie or "").encode("utf-8")).hexdigest()
+
+    with _CACHE_LOCK:
+        cached = _WBI_KEY_CACHE.get(cookie_digest)
+
+    if cached is None:
+        return None
+
+    mixin_key, expires_at = cached
+
+    if time.monotonic() >= expires_at:
+        return None
+
+    return mixin_key
+
+
+def _get_thread_connections():
+    """返回当前线程按 (scheme, host, port) 维护的连接映射表。"""
+    connections = getattr(_THREAD_LOCAL, "connections", None)
+
+    if connections is None:
+        connections = {}
+        _THREAD_LOCAL.connections = connections
+
+    return connections
+
+
+def _connection_key(parsed_url):
+    """生成连接池键：(scheme, hostname, port)。"""
+    return (parsed_url.scheme, parsed_url.hostname, parsed_url.port)
+
+
+def _close_thread_connection(parsed_url=None):
+    """关闭当前线程缓存的指定主机或全部 HTTP 连接。"""
+    connections = getattr(_THREAD_LOCAL, "connections", None)
+
+    if not connections:
+        return
+
+    if parsed_url is None:
+        for connection in list(connections.values()):
+            try:
+                connection.close()
+            except OSError:
+                pass
+
+        connections.clear()
+        return
+
+    key = _connection_key(parsed_url)
+    connection = connections.pop(key, None)
 
     if connection is not None:
-        connection.close()  # 断开这条 HTTP 连接
-
-    # 清空缓存，表示当前线程暂时没有可复用的连接
-    _THREAD_LOCAL.connection = None
+        try:
+            connection.close()
+        except OSError:
+            pass
 
 
 def _get_thread_connection(parsed_url):
-    """按线程复用 HTTP/HTTPS 连接。"""
-    connection = getattr(_THREAD_LOCAL, "connection", None)
+    """按线程和目标主机复用 HTTP/HTTPS 长连接，返回 (connection, is_reused)。"""
+    connections = _get_thread_connections()
+    key = _connection_key(parsed_url)
+    connection = connections.get(key)
 
-    # 没有可复用连接时新建一条，按 https/http 选择连接类型。
-    if connection is None:
-        if parsed_url.scheme == "https":
-            connection_class = http.client.HTTPSConnection
-        else:
-            connection_class = http.client.HTTPConnection
+    if connection is not None:
+        return connection, True
 
-        connection = connection_class(
-            parsed_url.hostname,
-            parsed_url.port,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        _THREAD_LOCAL.connection = connection  # 存起来，供下次请求复用
+    if parsed_url.scheme == "https":
+        connection_class = http.client.HTTPSConnection
+    else:
+        connection_class = http.client.HTTPConnection
 
-    return connection
+    connection = connection_class(
+        parsed_url.hostname,
+        parsed_url.port,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+    connections[key] = connection
+    return connection, False
+
+
+def _decompress_response(response_body, content_encoding):
+    """按 Content-Encoding 解压 gzip/deflate 响应体。"""
+    if not response_body or not content_encoding:
+        return response_body
+
+    encoding = content_encoding.lower()
+
+    if "gzip" in encoding:
+        return gzip.decompress(response_body)
+
+    if "deflate" in encoding:
+        try:
+            return zlib.decompress(response_body)
+        except zlib.error:
+            return zlib.decompress(response_body, -zlib.MAX_WBITS)
+
+    return response_body
 
 
 def _request(url, cookie, accept="application/json, text/plain, */*"):
@@ -152,40 +317,71 @@ def _request(url, cookie, accept="application/json, text/plain, */*"):
         "User-Agent": USER_AGENT,
         "Referer": "https://www.bilibili.com/",
         "Accept": accept,
+        "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
     }
 
-    connection = _get_thread_connection(parsed_url)
+    _RATE_LIMITER.acquire()
+
+    # 复用的长连接可能被服务端空闲关闭，此时立即重建一次连接重试，不白白触发外层 sleep
+    status = 0
+    response_body = b""
+    content_encoding = ""
+
+    for attempt in range(2):
+        connection, is_reused = _get_thread_connection(parsed_url)
+
+        try:
+            connection.request("GET", path, headers=headers)
+            response = connection.getresponse()
+            response_body = response.read()
+            status = response.status
+            content_encoding = response.getheader("Content-Encoding") or ""
+            break
+        except (OSError, http.client.HTTPException) as exc:
+            _close_thread_connection(parsed_url)
+
+            if is_reused and attempt == 0:
+                continue
+
+            raise RuntimeError(f"请求失败：{url}") from exc
 
     try:
-        connection.request("GET", path, headers=headers)
-        response = connection.getresponse()
-        response_body = response.read()
-        status = response.status
-    except (OSError, http.client.HTTPException) as exc:
-        _close_thread_connection()
-        raise RuntimeError(f"请求失败：{url}") from exc
+        response_body = _decompress_response(response_body, content_encoding)
+    except OSError as exc:
+        _close_thread_connection(parsed_url)
+        raise RuntimeError(f"响应解压失败：{url}") from exc
+
+    if status in (412, 429):
+        _RATE_LIMITER.record_rate_limit()
 
     if status >= 400:
         error_body = response_body.decode("utf-8", errors="replace")
         raise RuntimeError(f"请求失败：HTTP {status}\n{error_body}")
 
+    _RATE_LIMITER.record_success()
     return status, response_body
 
 
 def request_json(url, cookie) -> dict:  # pyright: ignore[reportReturnType]
     """json.loads() 会自动解析byte，返回 data 字段的字典。"""
+    parsed_url = urllib.parse.urlsplit(url)
     status, response_body = _request(url, cookie)
 
     try:
         data = json.loads(response_body)
     except (TypeError, json.JSONDecodeError) as exc:
-        _close_thread_connection()
+        _close_thread_connection(parsed_url)
         raise RuntimeError(f"请求或解析失败：HTTP {status} {url}") from exc
 
-    if data.get("code") != 0:
+    code = data.get("code")
+
+    if code != 0:
+        if code in (-412, -509, -799):
+            _RATE_LIMITER.record_rate_limit()
+
         raise RuntimeError(
-            f"Bilibili 接口返回错误：code={data.get('code')} "
+            f"Bilibili 接口返回错误：code={code} "
             f"message={data.get('message')}"
         )
 
@@ -193,21 +389,19 @@ def request_json(url, cookie) -> dict:  # pyright: ignore[reportReturnType]
 
 
 def get_wbi_mixin_key(cookie):
-    """生成32位mixin_key，用于 WBI 签名。"""
+    """生成32位mixin_key，用于 WBI 签名（带进程级短期缓存）。"""
+    cached_key = _get_cached_wbi_mixin_key(cookie)
+
+    if cached_key is not None:
+        return cached_key
+
     nav = request_json(f"{API_BASE}/x/web-interface/nav", cookie)
-    img_url = nav.get("wbi_img", {}).get("img_url", "")
-    sub_url = nav.get("wbi_img", {}).get("sub_url", "")
+    mixin_key = _cache_wbi_mixin_key(cookie, nav)
 
-    # urllib.parse.urlparse(img_url).path解析url并获得路径部分/bfs/wbi/abc123.png     path对象的stem属性获得文件名不带后缀 abc123
-    img_key = Path(urllib.parse.urlparse(img_url).path).stem
-    sub_key = Path(urllib.parse.urlparse(sub_url).path).stem
-
-    if not img_key or not sub_key:
+    if not mixin_key:
         raise RuntimeError("无法取得 WBI 密钥，登录状态无效")
 
-    raw_key = img_key + sub_key
-    # 用重排表获得mixin_key,然后取前32位
-    return "".join(raw_key[index] for index in MIXIN_KEY_ENC_TAB)[:32]
+    return mixin_key
 
 
 def sign_wbi_params(params, mixin_key):
@@ -244,11 +438,29 @@ def get_video_pages(bvid, cookie):
 
 
 def get_up_follower_count(mid, cookie):
-    """取得 UP 主的粉丝数。"""
+    """取得 UP 主的粉丝数（带短期内存缓存，避免同 UP 重复请求）。"""
+    cache_key = str(mid)
+
+    with _CACHE_LOCK:
+        cached = _FOLLOWER_COUNT_CACHE.get(cache_key)
+
+    if cached is not None:
+        follower_count, expires_at = cached
+
+        if time.monotonic() < expires_at:
+            return follower_count
+
     query = urllib.parse.urlencode({"vmid": mid})
     data = request_json(f"{API_BASE}/x/relation/stat?{query}", cookie)
+    follower_count = data.get("follower", 0)
 
-    return data.get("follower", 0)
+    with _CACHE_LOCK:
+        _FOLLOWER_COUNT_CACHE[cache_key] = (
+            follower_count,
+            time.monotonic() + _FOLLOWER_COUNT_TTL_SECONDS,
+        )
+
+    return follower_count
 
 
 def get_video_info(bvid, cookie):
@@ -325,6 +537,7 @@ def search_videos(keyword, cookie, mixin_key, page=1, page_size=50):
 
     # 风控会返回 code=0 但没有 result，只给一个 v_voucher 挑战
     if data.get("v_voucher") and not data.get("result"):
+        _RATE_LIMITER.record_rate_limit()
         raise RuntimeError("搜索触发 Bilibili 风控（v_voucher），请降低并发后重试")
 
     return data
@@ -534,6 +747,8 @@ def open_in_browser(url=None, state=None, headless=False):
         state = load_state()
 
     print("浏览器前往:", url)
+
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser = launch_browser(pw, headless=headless)

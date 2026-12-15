@@ -1,19 +1,42 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Search } from '@lucide/vue'
+import { ArrowLeft, Search } from '@lucide/vue'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import VideoCoverThumbnail from '@/components/VideoCoverThumbnail.vue'
 import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
 import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
 import { useVideoQuery } from '@/composables/useVideoQuery'
+import { useAuthStore, useOverviewStore } from '@/stores'
+import { recordLocalSearchAction } from '@/utils/searchHistoryTime'
 
 const selectedType = ref('info')
 const searchQuery = ref('')
 const activeBvid = ref('')
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
+const overviewStore = useOverviewStore()
+
+const backTarget = computed(() => {
+  if (overviewStore.selectedCategory === 'search') {
+    return {
+      label: '返回推荐',
+      to: { path: '/overview', query: { type: 'search' } },
+    }
+  }
+  if (overviewStore.selectedCategory === 'up') {
+    return {
+      label: '返回 UP 主',
+      to: { path: '/overview', query: { type: 'up' } },
+    }
+  }
+  return {
+    label: '返回全部',
+    to: { path: '/overview', query: { type: 'all' } },
+  }
+})
 
 const {
   video,
@@ -141,10 +164,18 @@ function formatInfoValue(value) {
   return String(value)
 }
 
+function getCurrentUsername() {
+  if (authStore.currentUser && authStore.currentUser.username) {
+    return authStore.currentUser.username
+  }
+  return ''
+}
+
 function searchVideo() {
   const trimmedBvid = searchQuery.value.trim()
   if (trimmedBvid) {
     activeBvid.value = trimmedBvid
+    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     if (route.query.bvid !== trimmedBvid) {
       router.replace({ path: '/video', query: { bvid: trimmedBvid } })
     }
@@ -152,8 +183,22 @@ function searchVideo() {
   return queryVideo(searchQuery.value, selectedType.value)
 }
 
+let skipNextTypeWatch = false
+
+function resetToVideoInfoTab() {
+  if (selectedType.value !== 'info') {
+    skipNextTypeWatch = true
+    selectedType.value = 'info'
+  }
+}
+
 // 切换数据类型时清空上一次的查询结果和游标；若已查询过 BV 号，自动同步拉取新类型数据。
 watch(selectedType, () => {
+  if (skipNextTypeWatch) {
+    skipNextTypeWatch = false
+    return
+  }
+
   reset()
   const targetBvid = searchQuery.value.trim() || activeBvid.value
   if (targetBvid && activeBvid.value) {
@@ -163,32 +208,70 @@ watch(selectedType, () => {
   }
 })
 
-// 从视频列表跳转过来时，自动查询地址栏携带的 BV 号。
+// 从视频列表或分析页跳转过来时，默认切回“视频信息”并自动查询地址栏携带的 BV 号。
 watch(() => route.query.bvid, (bvid) => {
+  if (route.path !== '/video') {
+    return
+  }
+
   let trimmedBvid = ''
   if (typeof bvid === 'string') {
     trimmedBvid = bvid.trim()
   }
 
-  if (trimmedBvid && trimmedBvid === activeBvid.value && (queried.value || loading.value)) {
+  if (
+    trimmedBvid
+    && trimmedBvid === activeBvid.value
+    && selectedType.value === 'info'
+    && (queried.value || loading.value)
+  ) {
     return
   }
 
+  resetToVideoInfoTab()
   reset()
   activeBvid.value = ''
   if (trimmedBvid) {
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
-    queryVideo(trimmedBvid, selectedType.value)
+    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
+    queryVideo(trimmedBvid, 'info')
   }
 }, { immediate: true })
+
+function handleReachBottom() {
+  if (isVideoInfo.value || !hasMore.value || loading.value || error.value) {
+    return
+  }
+  loadMore()
+}
+
+// KeepAlive 激活时，若带着 BV 号重新进入视频页且停留在其他子标签，默认回到“视频信息”。
+onActivated(() => {
+  let trimmedBvid = ''
+  if (typeof route.query.bvid === 'string') {
+    trimmedBvid = route.query.bvid.trim()
+  }
+
+  if (trimmedBvid && (trimmedBvid !== activeBvid.value || selectedType.value !== 'info')) {
+    resetToVideoInfoTab()
+    reset()
+    searchQuery.value = trimmedBvid
+    activeBvid.value = trimmedBvid
+    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
+    queryVideo(trimmedBvid, 'info')
+  }
+})
 </script>
 
 <template>
   <section class="overview" aria-labelledby="video-query-title">
-    <header class="overview-header">
-      <RouterLink class="page-back" to="/overview">返回数据概览</RouterLink>
+    <header class="overview-header section-toolbar">
       <h1 id="video-query-title">视频查询</h1>
+      <RouterLink class="page-back" :to="backTarget.to">
+        <ArrowLeft :size="15" aria-hidden="true" />
+        <span>{{ backTarget.label }}</span>
+      </RouterLink>
     </header>
 
     <div class="overview-toolbar">
@@ -222,7 +305,6 @@ watch(() => route.query.bvid, (bvid) => {
     </div>
 
     <p v-if="error" class="query-error" role="alert">{{ error }}</p>
-    <p v-if="loading && rows.length" role="status">正在加载更多…</p>
     <DataTable
       :columns="columns"
       :rows="rows"
@@ -230,6 +312,7 @@ watch(() => route.query.bvid, (bvid) => {
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"
       :fixed-layout="isVideoInfo"
+      @reach-bottom="handleReachBottom"
     >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
@@ -246,10 +329,6 @@ watch(() => route.query.bvid, (bvid) => {
     </DataTable>
     <footer v-if="queried && !isVideoInfo" class="result-footer">
       <span role="status">已加载 {{ records.length }} 条</span>
-      <button v-if="hasMore" type="button" :disabled="loading" @click="loadMore">
-        加载更多
-      </button>
-      <span v-else>已加载完毕</span>
     </footer>
   </section>
 </template>

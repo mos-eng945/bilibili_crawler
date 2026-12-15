@@ -9,6 +9,7 @@ from crawler_common import (
     SEARCH_DEFAULT_WORKERS,
     SEARCH_MAX_WORKERS,
     request_with_retry,
+    run_concurrently,
     run_timestamp,
     write_csv,
 )
@@ -77,6 +78,12 @@ class HotSearchCrawler:
 
         print(f"获取到 {len(hot_items)} 个热搜词")
 
+        # 先预热共享的 cookie 和 mixin_key，再并发搜索多个热搜词
+        _ = self.session.cookie
+        _ = self.session.mixin_key
+
+        keyword_tasks = []
+
         for rank, item in enumerate(hot_items, start=1):
             keyword = (
                 item.get("keyword")
@@ -87,9 +94,15 @@ class HotSearchCrawler:
             if not keyword:
                 continue
 
+            keyword_tasks.append((rank, item, keyword))
+
+        def run_keyword_task(task):
+            rank, item, keyword = task
             print(f"开始搜索热搜第 {rank} 名：{keyword}")
             status = "success"
             error = ""
+            found_dir = None
+            found_bvids = []
 
             try:
                 search_crawler = SearchCrawler(
@@ -103,35 +116,47 @@ class HotSearchCrawler:
                     timestamped_output=False,
                 )
                 search_crawler.run()
-                new_bvids = []
-
-                for bvid in search_crawler.bvids:
-                    if bvid in seen_bvids:
-                        continue
-
-                    seen_bvids.add(bvid)
-                    new_bvids.append(bvid)
-
-                if new_bvids:
-                    detail_groups.setdefault(
-                        search_crawler.output_dir,
-                        [],
-                    ).extend(new_bvids)
+                found_dir = search_crawler.output_dir
+                found_bvids = list(search_crawler.bvids)
             except (RuntimeError, ValueError) as exc:
                 status = "failed"
                 error = str(exc)
                 print(f"热搜“{keyword}”搜索失败：{exc}")
 
-            summary_rows.append(
-                {
-                    "rank": rank,
-                    "keyword": keyword,
-                    "show_name": item.get("show_name") or keyword,
-                    "heat_score": item.get("heat_score", 0),
-                    "status": status,
-                    "error": error,
-                }
-            )
+            summary_row = {
+                "rank": rank,
+                "keyword": keyword,
+                "show_name": item.get("show_name") or keyword,
+                "heat_score": item.get("heat_score", 0),
+                "status": status,
+                "error": error,
+            }
+            return summary_row, found_dir, found_bvids
+
+        keyword_results = run_concurrently(
+            run_keyword_task,
+            keyword_tasks,
+            self.workers,
+            "热搜词搜索",
+        )
+
+        for summary_row, found_dir, found_bvids in keyword_results:
+            summary_rows.append(summary_row)
+
+            if found_dir is None or not found_bvids:
+                continue
+
+            new_bvids = []
+
+            for bvid in found_bvids:
+                if bvid in seen_bvids:
+                    continue
+
+                seen_bvids.add(bvid)
+                new_bvids.append(bvid)
+
+            if new_bvids:
+                detail_groups.setdefault(found_dir, []).extend(new_bvids)
 
         write_csv(summary_path, HOT_LIST_COLUMNS, summary_rows)
 

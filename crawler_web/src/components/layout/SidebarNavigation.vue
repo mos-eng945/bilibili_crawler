@@ -9,6 +9,10 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  orientation: {
+    type: String,
+    default: 'vertical',
+  },
 })
 
 const route = useRoute()
@@ -43,7 +47,14 @@ function isItemActive(item) {
 </script>
 
 <template>
-  <nav class="nav" :class="{ 'is-icon-only': iconOnly }" aria-label="功能导航">
+  <nav
+    class="nav"
+    :class="{
+      'is-icon-only': iconOnly,
+      'is-horizontal': orientation === 'horizontal',
+    }"
+    aria-label="功能导航"
+  >
     <ul class="nav__list">
       <li v-for="item in navigationItems" :key="getItemKey(item)">
         <RouterLink
@@ -142,6 +153,36 @@ function isItemActive(item) {
   width: 16px;
   height: 2px;
   transform: translateX(-50%);
+}
+
+.nav.is-horizontal {
+  flex: none;
+  overflow: visible;
+}
+
+.nav.is-horizontal .nav__list {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+}
+
+.nav.is-horizontal .nav__item {
+  width: auto;
+  height: 38px;
+  gap: 7px;
+  padding: 0 13px;
+  border-radius: 10px;
+}
+
+.nav.is-horizontal .nav__item.is-active::before {
+  top: auto;
+  right: 12px;
+  bottom: 2px;
+  left: 12px;
+  width: auto;
+  height: 2px;
+  border-radius: 999px;
 }
 
 @media (max-width: 760px) {
