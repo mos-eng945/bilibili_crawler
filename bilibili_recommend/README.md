@@ -4,26 +4,10 @@
 
 系统第一阶段采用本地 Web 部署，支持用户注册登录、学习方向识别、视频推荐和搜索历史功能。
 
-## 文档目录
+## 项目文档
 
-| 文档 | 内容 |
-| --- | --- |
-| [01-项目概述](docs/项目概述.md) | 项目背景、目标、术语和范围 |
-| [02-功能需求](docs/功能需求.md) | 用户角色、系统流程和功能要求 |
-| [03-数据需求](docs/数据需求.md) | 数据来源、爬取字段和数据库 |
-| [04-分析需求](docs/分析需求.md) | 弹幕情感、评论质量和标签一致度 |
-| [05-分类体系](docs/分类体系.md) | 学习方向大类及其配置 |
-| [06-非功能需求](docs/非功能需求.md) | 部署、性能、安全、合规等要求 |
-| [07-技术方案](docs/技术方案.md) | 推荐技术栈和目录结构 |
-| [08-开发与验收](docs/开发阶段与验收.md) | 开发阶段划分和验收标准 |
-| [09-数据库操作](docs/数据库操作.md) | 建库、导入和查看数据的方法 |
-| [10-页面设计](docs/页面设计.md) | Web 布局、页面功能和跳转关系 |
-| [11-接口设计](docs/接口设计.md) | 后端 API 路径、请求和返回格式 |
-| [12-数据与实现说明](docs/数据与实现说明.md) | 数据格式、字段映射和已实现脚本 |
-| [13-评分计算说明](docs/评分计算说明.md) | 分类置信度和推荐综合分的计算方法 |
-| [14-登录设计](docs/登录设计.md) | 注册登录功能、安全和接口约定 |
-| [15-推荐实现说明](docs/推荐实现说明.md) | 推荐预处理表、分类规则和实现方案 |
-| [16-数据库表字段说明](docs/16-数据库表字段说明.md) | 现有数据库表的用途、字段、索引和维护规范 |
+详细设计文档按编号放在 `docs/` 目录中，包括项目概述、功能需求、数据需求、
+分析需求、接口设计、评分计算、数据库字段说明等。
 
 ## 快速了解
 
@@ -39,25 +23,24 @@
 
 ## 本地运行
 
-首次运行按下面三步启动：
+首次运行先安装依赖：
 
 ```powershell
-# 1. 建原始数据表
-cd C:\course\data\bilibili_recommend\database
-Get-Content schema.sql | mysql -u root -p
-
-# 2. 导入数据、分析、生成向量、分类
-python run_pipeline.py
-
-# 3. 启动后端时自动创建用户相关表
-cd C:\course\data\bilibili_recommend\auth
-python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+cd C:\course\data\bilibili_recommend
+python -m pip install -r requirements.txt
 ```
 
-如果使用 conda 环境，建议先执行 `conda activate <环境名>`，确保 `python` 指向
-目标环境。第 2 步会创建 `video_scores`、`video_texts`、`video_embeddings` 和
-`video_categories` 等分析表；`videos`、`danmaku`、`comments`、`subtitles` 等
-原始数据表仍由第 1 步的 `schema.sql` 创建。
+然后执行一键启动脚本：
+
+```powershell
+python start.py
+```
+
+`start.py` 会先自动运行数据流水线，完成导入、分析、向量生成和分类，再启动
+FastAPI 后端。如果使用 conda 环境，先执行 `conda activate <环境名>`。
+
+数据流水线会根据爬虫文件、分析代码和配置文件生成指纹。如果这些输入没有变化，
+会自动跳过重复计算；只要数据文件或计算逻辑发生变化，就会重新执行流水线。
 
 ## 代码注释约定
 

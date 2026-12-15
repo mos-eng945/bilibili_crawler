@@ -1,4 +1,4 @@
-"""Analyze all videos stored in MySQL and persist reusable scores."""
+"""Analyze all videos stored in MySQL and persist reusable scores with SQLModel."""
 
 import math
 import statistics
@@ -6,16 +6,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import pymysql
 import yaml
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from sqlmodel import select
 
 
 DATABASE_DIR = Path(__file__).resolve().parents[1] / "database"
 sys.path.insert(0, str(DATABASE_DIR))
 
-from config import MYSQL_CONFIG  # noqa: E402
+from models import Comment, Danmaku, Subtitle, Video, VideoScore, VideoTag  # noqa: E402
+from session import create_tables, get_session  # noqa: E402
+
 
 CATEGORIES_FILE = (
     Path(__file__).resolve().parents[1] / "config" / "categories.yaml"
@@ -36,12 +36,10 @@ STOPWORDS = {
 
 PREFERRED_SUBTITLE_LANGUAGES = ("ai-zh", "zh-CN", "zh-Hans", "zh")
 
-
 POSITIVE_WORDS = {
     "清楚", "明白", "懂了", "听懂", "有用", "详细", "感谢", "谢谢", "厉害",
     "清晰", "通俗", "易懂", "不错", "优秀", "好", "赞", "收藏", "学到了",
 }
-
 
 NEGATIVE_WORDS = {
     "不懂", "没听懂", "看不懂", "模糊", "错误", "不清楚", "废话", "太慢",
@@ -50,7 +48,7 @@ NEGATIVE_WORDS = {
 
 
 def load_category_keywords():
-    """从 `categories.yaml` 读取分类名称到关键词列表的映射。"""
+    """从 categories.yaml 读取分类名称到关键词列表的映射。"""
     data = yaml.safe_load(CATEGORIES_FILE.read_text(encoding="utf-8"))
     return {
         category.get("name"): category.get("keywords") or []
@@ -63,7 +61,7 @@ CATEGORY_KEYWORDS = load_category_keywords()
 
 
 def load_recommend_config():
-    """读取推荐阶段的分类、评论质量和标签一致度配置。"""
+    """读取推荐阶段的标签一致度配置。"""
     if not RECOMMEND_CONFIG_FILE.exists():
         return {}
     return yaml.safe_load(RECOMMEND_CONFIG_FILE.read_text(encoding="utf-8")) or {}
@@ -80,54 +78,6 @@ def extract_text_keywords(text, top_k=20):
         return [word for word, _ in weighted if word not in STOPWORDS]
     except ImportError:
         return []
-
-
-VIDEO_SCORES_DDL = """
-CREATE TABLE IF NOT EXISTS video_scores (
-    bvid            VARCHAR(32) PRIMARY KEY,
-    popularity      DECIMAL(8, 5) NULL,
-    sentiment       DECIMAL(8, 5) NULL,
-    comment_quality DECIMAL(8, 5) NULL,
-    tag_consistency DECIMAL(8, 5) NULL,
-    tag_consistency_level VARCHAR(16) DEFAULT '',
-    danmaku_count   INT DEFAULT 0,
-    comment_count   INT DEFAULT 0,
-    subtitle_count  INT DEFAULT 0,
-    keywords        TEXT NULL,
-    category_hint   VARCHAR(64) NULL,
-    updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-"""
-
-
-VIDEO_SCORES_MIGRATION_COLUMNS = {
-    "tag_consistency": (
-        "ADD COLUMN tag_consistency DECIMAL(8, 5) NULL"
-    ),
-    "tag_consistency_level": (
-        "ADD COLUMN tag_consistency_level VARCHAR(16) DEFAULT ''"
-    ),
-}
-
-
-def ensure_video_scores_columns(cursor):
-    """为已存在的 video_scores 表补齐新增列，保持旧数据可继续使用。"""
-    cursor.execute(
-        """
-        SELECT COLUMN_NAME
-        FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'video_scores'
-        """
-    )
-    existing_columns = {row[0].lower() for row in cursor.fetchall()}
-    for column_name, ddl in VIDEO_SCORES_MIGRATION_COLUMNS.items():
-        if column_name not in existing_columns:
-            cursor.execute(f"ALTER TABLE video_scores {ddl}")
-
-
-def get_connection():
-    """创建并返回一个 MySQL 连接。"""
-    return pymysql.connect(**MYSQL_CONFIG)
 
 
 def normalize_popularity(view, like, favorite, danmaku):
@@ -158,25 +108,20 @@ def classify_sentiment(text):
         score = 0.8 if positive > negative else 0.2 if negative > positive else 0.5
 
     if score >= 0.6:
-        label = "positive"
-    elif score <= 0.4:
-        label = "negative"
-    else:
-        label = "neutral"
-    return label
+        return "positive"
+    if score <= 0.4:
+        return "negative"
+    return "neutral"
 
 
-def analyze_danmaku(bvid, cursor):
+def analyze_danmaku(bvid, session):
     """计算视频弹幕的归一化情感得分和弹幕数量。"""
-    cursor.execute(
-        "SELECT content FROM danmaku WHERE bvid = %s",
-        (bvid,),
-    )
-    rows = cursor.fetchall()
+    rows = session.exec(
+        select(Danmaku.content).where(Danmaku.bvid == bvid)
+    ).all()
     if not rows:
         return None, 0
-
-    counts = Counter(classify_sentiment(row[0] or "") for row in rows)
+    counts = Counter(classify_sentiment(row or "") for row in rows)
     total = len(rows)
     positive_ratio = counts["positive"] / total
     negative_ratio = counts["negative"] / total
@@ -195,11 +140,9 @@ def comment_quality(message, like_count):
     }
     question_words = {"为什么", "怎么", "如何", "请问", "吗", "?", "？"}
     spam_words = {"加微信", "加群", "QQ", "链接", "http", "广告", "兼职"}
-
     info_score = 1.0 if any(word in text for word in info_words) else 0.5
     question_score = 1.0 if any(word in text for word in question_words) else 0.0
     spam_penalty = 1.0 if any(word in text for word in spam_words) else 0.0
-
     score = (
         0.30 * length_score
         + 0.20 * like_score
@@ -210,21 +153,18 @@ def comment_quality(message, like_count):
     return max(0.0, min(score, 1.0))
 
 
-def analyze_comments(bvid, cursor):
+def analyze_comments(bvid, session):
     """计算评论平均质量分、数量和评论高频关键词。"""
-    cursor.execute(
-        "SELECT message, like_count FROM comments WHERE bvid = %s",
-        (bvid,),
-    )
-    rows = cursor.fetchall()
+    rows = session.exec(
+        select(Comment.message, Comment.like_count).where(Comment.bvid == bvid)
+    ).all()
     valid_rows = [
-        (row[0] or "", int(row[1] or 0))
-        for row in rows
-        if (row[0] or "").strip()
+        (message or "", int(like_count or 0))
+        for message, like_count in rows
+        if (message or "").strip()
     ]
     if not valid_rows:
         return None, 0, None
-
     scores = [
         comment_quality(message, like_count)
         for message, like_count in valid_rows
@@ -238,13 +178,11 @@ def analyze_comments(bvid, cursor):
     )
 
 
-def analyze_subtitles(bvid, cursor):
+def analyze_subtitles(bvid, session):
     """选择一种优先语言提取字幕关键词，并返回字幕数量和分类提示。"""
-    cursor.execute(
-        "SELECT language, content FROM subtitles WHERE bvid = %s",
-        (bvid,),
-    )
-    rows = cursor.fetchall()
+    rows = session.exec(
+        select(Subtitle.language, Subtitle.content).where(Subtitle.bvid == bvid)
+    ).all()
     if not rows:
         return None, 0, None
 
@@ -254,7 +192,6 @@ def analyze_subtitles(bvid, cursor):
         if matched:
             selected_rows = matched
             break
-
     if selected_rows is None:
         selected_rows = [rows[0]]
 
@@ -276,14 +213,15 @@ def analyze_subtitles(bvid, cursor):
 
 def analyze_tag_consistency(tags, content_text, config):
     """计算标签文本与评论/字幕关键词的 TF-IDF 余弦相似度。"""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
     tag_text = " ".join(tag for tag in tags if tag)
     content_text = " ".join((content_text or "").replace(",", " ").split())
     if not tag_text or not content_text:
         return None, ""
-
-    documents = [tag_text, content_text]
     vectorizer = TfidfVectorizer(analyzer="word", token_pattern=r"(?u)\S+")
-    matrix = vectorizer.fit_transform(documents)
+    matrix = vectorizer.fit_transform([tag_text, content_text])
     similarity = float(cosine_similarity(matrix[0:1], matrix[1:])[0][0])
 
     normal_threshold = float(config.get("normal_threshold", 0.25))
@@ -294,103 +232,69 @@ def analyze_tag_consistency(tags, content_text, config):
         level = "low"
     else:
         level = "high_risk"
-
     return round(similarity, 5), level
 
 
 def main():
-    """重建 `video_scores` 表，并为所有视频计算评分和分析结果。"""
+    """重建 video_scores 表，并为所有视频计算评分和分析结果。"""
+    create_tables()
     recommend_config = load_recommend_config()
     tag_config = recommend_config.get("tag_consistency", {})
 
-    connection = get_connection()
+    session = get_session()
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(VIDEO_SCORES_DDL)
-            ensure_video_scores_columns(cursor)
-
-            cursor.execute(
-                """
-                SELECT bvid, view_count, like_count, favorite_count, danmaku_count
-                FROM videos
-                """
+        videos = session.exec(select(Video)).all()
+        for index, video in enumerate(videos, start=1):
+            bvid = video.bvid
+            tags = session.exec(
+                select(VideoTag.tag).where(VideoTag.bvid == bvid)
+            ).all()
+            popularity = normalize_popularity(
+                video.view_count,
+                video.like_count,
+                video.favorite_count,
+                video.danmaku_count,
             )
-            videos = cursor.fetchall()
+            sentiment, danmaku_count = analyze_danmaku(bvid, session)
+            comment_score, comment_count, comment_keywords = analyze_comments(
+                bvid, session
+            )
+            keywords, subtitle_count, category_hint = analyze_subtitles(
+                bvid, session
+            )
+            content_text = " ".join(
+                part
+                for part in [comment_keywords or "", keywords or ""]
+                if part
+            )
+            tag_consistency, tag_level = analyze_tag_consistency(
+                tags, content_text, tag_config
+            )
 
-            for index, video in enumerate(videos, start=1):
-                bvid, view, like, favorite, danmaku = video
-                cursor.execute(
-                    "SELECT tag FROM video_tags WHERE bvid = %s",
-                    (bvid,),
-                )
-                tags = [row[0] for row in cursor.fetchall()]
+            score = session.get(VideoScore, bvid)
+            if not score:
+                score = VideoScore()
+                session.add(score)
+            score.bvid = bvid
+            score.popularity = round(popularity, 5)
+            score.sentiment = sentiment
+            score.comment_quality = comment_score
+            score.tag_consistency = tag_consistency
+            score.tag_consistency_level = tag_level
+            score.danmaku_count = danmaku_count
+            score.comment_count = comment_count
+            score.subtitle_count = subtitle_count
+            score.keywords = keywords
+            score.category_hint = category_hint
 
-                popularity = normalize_popularity(view, like, favorite, danmaku)
-                sentiment, danmaku_count = analyze_danmaku(bvid, cursor)
-                (
-                    comment_score,
-                    comment_count,
-                    comment_keywords,
-                ) = analyze_comments(bvid, cursor)
-                keywords, subtitle_count, category_hint = analyze_subtitles(
-                    bvid, cursor
-                )
-                content_text = " ".join(
-                    part
-                    for part in [comment_keywords or "", keywords or ""]
-                    if part
-                )
-                tag_consistency, tag_level = analyze_tag_consistency(
-                    tags, content_text, tag_config
-                )
-
-                cursor.execute(
-                    """
-                    INSERT INTO video_scores (
-                        bvid, popularity, sentiment, comment_quality,
-                        tag_consistency, tag_consistency_level,
-                        danmaku_count, comment_count, subtitle_count,
-                        keywords, category_hint
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    AS new
-                    ON DUPLICATE KEY UPDATE
-                        popularity = new.popularity,
-                        sentiment = new.sentiment,
-                        comment_quality = new.comment_quality,
-                        tag_consistency = new.tag_consistency,
-                        tag_consistency_level = new.tag_consistency_level,
-                        danmaku_count = new.danmaku_count,
-                        comment_count = new.comment_count,
-                        subtitle_count = new.subtitle_count,
-                        keywords = new.keywords,
-                        category_hint = new.category_hint
-                    """,
-                    (
-                        bvid,
-                        round(popularity, 5),
-                        sentiment,
-                        comment_score,
-                        tag_consistency,
-                        tag_level,
-                        danmaku_count,
-                        comment_count,
-                        subtitle_count,
-                        keywords,
-                        category_hint,
-                    ),
-                )
-
-                if index % 10 == 0 or index == len(videos):
-                    print(f"已处理 {index}/{len(videos)} 个视频")
-
-        connection.commit()
+            if index % 10 == 0 or index == len(videos):
+                print(f"已处理 {index}/{len(videos)} 个视频")
+        session.commit()
     finally:
-        connection.close()
+        session.close()
 
     print("全库分析完成，结果已写入 video_scores 表。")
 
 
 if __name__ == "__main__":
     main()
-

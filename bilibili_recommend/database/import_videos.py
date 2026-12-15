@@ -1,11 +1,13 @@
-"""Import video metadata, up info and tags from crawler output."""
+"""Import video metadata, up info and tags from crawler output with SQLModel."""
 
 import csv
 import json
 from datetime import datetime
-from pathlib import Path
 
-from db import get_connection
+from sqlmodel import select
+
+from models import UpInfo, Video, VideoTag
+from session import get_session
 
 
 VIDEO_FIELDS = [
@@ -27,8 +29,6 @@ VIDEO_FIELDS = [
     "danmaku_count",
 ]
 
-UP_FIELDS = ["mid", "up_name", "face_url", "follower_count"]
-
 
 def to_int(value):
     """安全地把值转换成整数，失败时返回 0。"""
@@ -45,7 +45,6 @@ def parse_datetime(value):
     text = str(value).strip()
     if not text:
         return None
-
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
@@ -53,7 +52,6 @@ def parse_datetime(value):
             parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
         except ValueError:
             return None
-
     return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -69,10 +67,8 @@ def normalize_list_row(row):
     bvid = (row.get("bvid") or "").strip()
     if not bvid:
         return None
-
     mid = to_int(row.get("mid"))
     up_name = row.get("author") or row.get("up_name") or ""
-
     video = {
         "bvid": bvid,
         "title": row.get("title") or "",
@@ -97,7 +93,6 @@ def normalize_list_row(row):
             row.get("danmaku_count") or row.get("danmaku")
         ),
     }
-
     up = {
         "mid": mid,
         "up_name": up_name,
@@ -108,7 +103,6 @@ def normalize_list_row(row):
             or row.get("follower_count")
         ),
     }
-
     tags = split_tags(row.get("tags"))
     return video, up, tags
 
@@ -118,9 +112,7 @@ def normalize_info_row(data):
     bvid = (data.get("bvid") or "").strip()
     if not bvid:
         return None
-
     mid = to_int(data.get("mid"))
-
     video = {
         "bvid": bvid,
         "title": data.get("title") or "",
@@ -139,51 +131,52 @@ def normalize_info_row(data):
         "reply_count": to_int(data.get("reply")),
         "danmaku_count": to_int(data.get("danmaku")),
     }
-
     up = {
         "mid": mid,
         "up_name": data.get("up_name") or "",
         "face_url": data.get("up_face") or "",
         "follower_count": to_int(data.get("up_follower_count")),
     }
-
     return video, up, []
 
 
-def upsert_video(cursor, video):
+def upsert_video(session, video):
     """插入或更新一条视频元数据。"""
-    columns = ", ".join(video)
-    placeholders = ", ".join(["%s"] * len(video))
-    updates = ", ".join([f"{name} = new.{name}" for name in video if name != "bvid"])
-    sql = (
-        f"INSERT INTO videos ({columns}) VALUES ({placeholders}) "
-        f"AS new ON DUPLICATE KEY UPDATE {updates}"
-    )
-    cursor.execute(sql, [video[name] for name in video])
+    row = session.get(Video, video["bvid"])
+    if not row:
+        row = Video()
+        session.add(row)
+    for field in VIDEO_FIELDS:
+        setattr(row, field, video[field])
 
 
-def upsert_up(cursor, up):
+def upsert_up(session, up):
     """插入或更新一条 UP 主信息。"""
-    columns = ", ".join(UP_FIELDS)
-    placeholders = ", ".join(["%s"] * len(UP_FIELDS))
-    updates = ", ".join([f"{name} = new.{name}" for name in UP_FIELDS if name != "mid"])
-    sql = (
-        f"INSERT INTO up_info ({columns}) VALUES ({placeholders}) "
-        f"AS new ON DUPLICATE KEY UPDATE {updates}"
-    )
-    cursor.execute(sql, [up[name] for name in UP_FIELDS])
+    if not up["mid"]:
+        return
+    row = session.get(UpInfo, up["mid"])
+    if not row:
+        row = UpInfo()
+        session.add(row)
+    row.mid = up["mid"]
+    row.up_name = up["up_name"]
+    row.face_url = up["face_url"]
+    row.follower_count = up["follower_count"]
 
 
-def upsert_tags(cursor, bvid, tags):
+def upsert_tags(session, bvid, tags):
     """为视频写入标签，重复标签会被忽略。"""
     for tag in tags:
-        cursor.execute(
-            "INSERT IGNORE INTO video_tags (bvid, tag) VALUES (%s, %s)",
-            (bvid, tag),
-        )
+        existing = session.exec(
+            select(VideoTag).where(
+                VideoTag.bvid == bvid, VideoTag.tag == tag
+            )
+        ).first()
+        if not existing:
+            session.add(VideoTag(bvid=bvid, tag=tag))
 
 
-def import_list_csv(path, cursor):
+def import_list_csv(path, session):
     """导入一个搜索或 UP 主视频 CSV 文件。"""
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
@@ -192,45 +185,37 @@ def import_list_csv(path, cursor):
             if not normalized:
                 continue
             video, up, tags = normalized
-            upsert_video(cursor, video)
-            if up["mid"]:
-                upsert_up(cursor, up)
-            upsert_tags(cursor, video["bvid"], tags)
+            upsert_video(session, video)
+            upsert_up(session, up)
+            upsert_tags(session, video["bvid"], tags)
 
 
-def import_video_info(path, cursor):
+def import_video_info(path, session):
     """导入单个 `video_info.json` 文件。"""
     with path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
-
     normalized = normalize_info_row(data)
     if not normalized:
         return
-
     video, up, _ = normalized
-    upsert_video(cursor, video)
-    if up["mid"]:
-        upsert_up(cursor, up)
+    upsert_video(session, video)
+    upsert_up(session, up)
 
 
 def import_all(output_dir):
     """导入目录下所有视频元数据、UP 主和标签文件。"""
-    connection = get_connection()
+    session = get_session()
     try:
-        with connection.cursor() as cursor:
-            list_files = []
-            for pattern in ("search_*.csv", "videos_*.csv"):
-                list_files.extend(output_dir.rglob(pattern))
-
-            for path in list_files:
-                import_list_csv(path, cursor)
-
-            for path in output_dir.rglob("video_info.json"):
-                import_video_info(path, cursor)
-
-        connection.commit()
+        list_files = []
+        for pattern in ("search_*.csv", "videos_*.csv"):
+            list_files.extend(output_dir.rglob(pattern))
+        for path in list_files:
+            import_list_csv(path, session)
+        for path in output_dir.rglob("video_info.json"):
+            import_video_info(path, session)
+        session.commit()
     finally:
-        connection.close()
+        session.close()
 
 
 def main():
@@ -242,4 +227,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

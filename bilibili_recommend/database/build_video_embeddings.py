@@ -1,29 +1,15 @@
-"""Build semantic embeddings for videos and store them in MySQL."""
+"""Build semantic embeddings for videos and store them with SQLModel."""
 
-import sys
 from pathlib import Path
 
-import pymysql
 import yaml
+from sqlmodel import select
+
+from models import VideoEmbedding, VideoText
+from session import get_session
 
 
-BASE_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(BASE_DIR))
-
-from config import MYSQL_CONFIG  # noqa: E402
-
-
-RECOMMEND_CONFIG_FILE = BASE_DIR.parent / "config" / "recommend.yaml"
-
-
-VIDEO_EMBEDDINGS_DDL = """
-CREATE TABLE IF NOT EXISTS video_embeddings (
-    bvid       VARCHAR(32) PRIMARY KEY,
-    embedding  BLOB NOT NULL,
-    dimension  INT NOT NULL DEFAULT 0,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-"""
+RECOMMEND_CONFIG_FILE = Path(__file__).resolve().parents[1] / "config" / "recommend.yaml"
 
 
 def load_model_name():
@@ -53,14 +39,10 @@ def main():
     if model is None:
         return
 
-    connection = pymysql.connect(**MYSQL_CONFIG)
+    session = get_session()
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(VIDEO_EMBEDDINGS_DDL)
-            cursor.execute("SELECT bvid, video_text FROM video_texts")
-            rows = cursor.fetchall()
-
-        texts = [text or "" for _, text in rows]
+        rows = session.exec(select(VideoText)).all()
+        texts = [row.video_text or "" for row in rows]
         embeddings = model.encode(
             texts,
             normalize_embeddings=True,
@@ -70,20 +52,18 @@ def main():
         if embeddings.ndim == 1:
             embeddings = embeddings.reshape(1, -1)
 
-        with connection.cursor() as cursor:
-            cursor.execute("TRUNCATE TABLE video_embeddings")
-            for (bvid, _), embedding in zip(rows, embeddings):
-                vector = embedding.astype("float32")
-                cursor.execute(
-                    """
-                    INSERT INTO video_embeddings (bvid, embedding, dimension)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (bvid, vector.tobytes(), int(vector.shape[0])),
-                )
-        connection.commit()
+        for row, embedding in zip(rows, embeddings):
+            vector = embedding.astype("float32")
+            item = session.get(VideoEmbedding, row.bvid)
+            if not item:
+                item = VideoEmbedding()
+                session.add(item)
+            item.bvid = row.bvid
+            item.embedding = vector.tobytes()
+            item.dimension = int(vector.shape[0])
+        session.commit()
     finally:
-        connection.close()
+        session.close()
 
     print(f"video_embeddings 已生成 {len(rows)} 条")
 

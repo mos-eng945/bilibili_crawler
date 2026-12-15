@@ -23,7 +23,7 @@ Get-Content schema.sql | mysql -u root -p
 3. Install the Python dependencies:
 
 ```text
-pip install -r requirements.txt
+pip install -r ..\requirements.txt
 ```
 
 4. Import all data:

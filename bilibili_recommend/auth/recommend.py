@@ -1,21 +1,32 @@
-"""Recommendation, category and video endpoints."""
+"""Recommendation, category and video endpoints backed by SQLModel."""
 
-import math
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-import pymysql
-import yaml
 import jieba
+import yaml
 from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from sqlmodel import Session, select
 
-from config import MYSQL_CONFIG
+import database
 import security
+from models import (
+    Comment,
+    Danmaku,
+    SearchHistory,
+    Subtitle,
+    UpInfo,
+    User,
+    Video,
+    VideoCategory,
+    VideoEmbedding,
+    VideoScore,
+    VideoTag,
+    VideoText,
+)
 
 
 router = APIRouter(prefix="/api", tags=["recommend"])
@@ -41,13 +52,6 @@ def config_float(section, key, default):
     """从推荐配置中读取指定小节的浮点数配置项。"""
     return float(RECOMMEND_CONFIG.get(section, {}).get(key, default))
 
-# 分类列表使用的全局综合分，不含用户输入相似度。
-GLOBAL_SCORE_SQL = (
-    "(0.4 * COALESCE(s.popularity, 0.0) "
-    "+ 0.3 * COALESCE(s.sentiment, 0.0) "
-    "+ 0.3 * COALESCE(s.comment_quality, 0.0))"
-)
-
 
 class Weights(BaseModel):
     """推荐综合分的四项权重配置。"""
@@ -56,138 +60,50 @@ class Weights(BaseModel):
         config_float("weights", "semantic_similarity", 0.5),
         ge=0,
         le=1,
-        description="语义相似度权重",
-        examples=[0.3],
     )
     popularity: float = Field(
         config_float("weights", "popularity", 0.1),
         ge=0,
         le=1,
-        description="基础热度权重",
-        examples=[0.1],
     )
     sentiment: float = Field(
         config_float("weights", "sentiment", 0.2),
         ge=0,
         le=1,
-        description="弹幕情感权重",
-        examples=[0.3],
     )
     comment_quality: float = Field(
         config_float("weights", "comment_quality", 0.2),
         ge=0,
         le=1,
-        description="评论质量权重",
-        examples=[0.3],
     )
 
 
 class RecommendFilters(BaseModel):
     """推荐结果的筛选和排序条件。"""
 
-    duration_min: int | None = Field(
-        None,
-        ge=0,
-        description="最小视频时长，单位秒",
-        examples=[300],
-    )
-    duration_max: int | None = Field(
-        None,
-        ge=0,
-        description="最大视频时长，单位秒",
-        examples=[1800],
-    )
-    sort_by: Literal["score", "relevance", "view", "time"] = Field(
-        "score",
-        description="排序方式：score、relevance、view、time",
-        examples=["score"],
-    )
-
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "duration_min": 300,
-                "duration_max": 1800,
-                "sort_by": "score",
-            }
-        }
-    }
+    duration_min: int | None = Field(None, ge=0)
+    duration_max: int | None = Field(None, ge=0)
+    sort_by: Literal["score", "relevance", "view", "time"] = Field("score")
 
 
 class RecommendRequest(BaseModel):
     """推荐接口请求体。"""
 
-    query: str = Field(
-        min_length=1,
-        max_length=200,
-        description="用户输入的关键词或标签",
-        examples=["想学 Python 爬虫"],
-    )
-    category_id: str | None = Field(
-        None,
-        description="可选，指定学习方向分类 ID",
-        examples=["programming"],
-    )
-    limit: int = Field(10, ge=1, le=50, description="返回视频数量", examples=[10])
-    page: int = Field(1, ge=1, description="页码", examples=[1])
+    query: str = Field(min_length=1, max_length=200)
+    category_id: str | None = None
+    limit: int = Field(10, ge=1, le=50)
+    page: int = Field(1, ge=1)
     weights: Weights = Weights()
     filters: RecommendFilters = RecommendFilters()
 
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "query": "想学 Python 爬虫",
-                "category_id": None,
-                "limit": 10,
-                "page": 1,
-                "weights": {
-                    "semantic_similarity": 0.5,
-                    "popularity": 0.1,
-                    "sentiment": 0.2,
-                    "comment_quality": 0.2,
-                },
-                "filters": {
-                    "duration_min": None,
-                    "duration_max": None,
-                    "sort_by": "score",
-                },
-            }
-        }
-    }
 
-
-def get_connection():
-    """创建并返回一个 MySQL 连接。"""
-    return pymysql.connect(**MYSQL_CONFIG)
-
-
-def get_optional_user_id(credentials: HTTPAuthorizationCredentials | None):
-    """尝试解析可选 Bearer Token，返回用户 ID；没有或无效时返回 None。"""
-    if not credentials or not credentials.credentials:
-        return None
-
-    token = credentials.credentials
+def get_recommend_session():
+    """提供一个 SQLModel Session，请求结束后自动关闭。"""
+    session = database.get_session()
     try:
-        payload = security.decode_access_token(token)
-    except Exception:
-        return None
-
-    username = payload.get("sub")
-    if not username:
-        return None
-
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT id FROM users WHERE username = %s",
-                (username,),
-            )
-            row = cursor.fetchone()
+        yield session
     finally:
-        connection.close()
-
-    return row[0] if row else None
+        session.close()
 
 
 def serialize_value(value):
@@ -226,43 +142,32 @@ def load_embedding_model(model_name):
     return _EMBEDDING_MODEL
 
 
-def load_video_embeddings():
+def load_video_embeddings(session):
     """读取 video_embeddings 表，返回 bvid -> 归一化向量。"""
     try:
         import numpy as np
     except ImportError:
         return {}
 
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT bvid, embedding, dimension FROM video_embeddings"
-            )
-            rows = cursor.fetchall()
-    except Exception:
-        return {}
-    finally:
-        connection.close()
-
+    rows = session.exec(select(VideoEmbedding)).all()
     embeddings = {}
-    for bvid, blob, dimension in rows:
-        if not blob:
+    for row in rows:
+        if not row.embedding:
             continue
-        vector = np.frombuffer(blob, dtype="float32")
-        if dimension and len(vector) != int(dimension):
+        vector = np.frombuffer(row.embedding, dtype="float32")
+        if row.dimension and len(vector) != int(row.dimension):
             continue
-        embeddings[bvid] = vector
+        embeddings[row.bvid] = vector
     return embeddings
 
 
-def embedding_similarities(query, videos, model_name):
+def embedding_similarities(query, videos, model_name, session):
     """使用语义向量模型计算用户输入与每个视频的相关度。"""
     model = load_embedding_model(model_name)
     if model is None:
         return None
 
-    embeddings = load_video_embeddings()
+    embeddings = load_video_embeddings(session)
     if not embeddings:
         return None
 
@@ -293,6 +198,9 @@ def embedding_similarities(query, videos, model_name):
 
 def tfidf_similarities(query, videos):
     """使用 TF-IDF 计算查询与视频文本的余弦相似度。"""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
     texts = [video["video_text"] or video["title"] for video in videos]
     if not texts:
         return []
@@ -302,7 +210,7 @@ def tfidf_similarities(query, videos):
     return cosine_similarity(matrix[0:1], matrix[1:]).flatten().tolist()
 
 
-def compute_similarities(query, videos):
+def compute_similarities(query, videos, session):
     """优先使用语义向量，失败或未配置时回退到 TF-IDF。"""
     similarity_config = get_similarity_config()
     method = similarity_config.get("method", "tfidf")
@@ -310,7 +218,7 @@ def compute_similarities(query, videos):
         model_name = similarity_config.get(
             "model_name", "BAAI/bge-small-zh-v1.5"
         )
-        scores = embedding_similarities(query, videos, model_name)
+        scores = embedding_similarities(query, videos, model_name, session)
         if scores is not None and len(scores) == len(videos):
             return scores
     return tfidf_similarities(query, videos)
@@ -324,6 +232,9 @@ def load_categories():
 
 def classify_query(query, categories):
     """把用户输入和分类文本比较，返回按分数降序的分类列表。"""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
     classification = RECOMMEND_CONFIG.get("classification", {})
     keyword_weight = float(classification.get("keyword_weight", 0.5))
     similarity_weight = float(classification.get("similarity_weight", 0.5))
@@ -339,7 +250,7 @@ def classify_query(query, categories):
         targets.append((category, text))
 
     if not targets:
-        return {"id": "other", "name": "其他学习"}, 0.0, []
+        return []
 
     corpus = [tokenize(query)] + [tokenize(text) for _, text in targets]
     vectorizer = TfidfVectorizer()
@@ -397,107 +308,74 @@ def classify_result(query, categories, thresholds):
     return result, candidates
 
 
-def load_videos():
-    """从数据库加载推荐所需的视频、UP 主、文本、评分和分类信息。"""
-    connection = get_connection()
+def get_optional_user_id(credentials, session):
+    """尝试解析可选 Bearer Token，返回用户 ID；没有或无效时返回 None。"""
+    if not credentials or not credentials.credentials:
+        return None
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT
-                    v.bvid, v.title, u.up_name, v.cover_url,
-                    v.view_count, v.like_count, v.favorite_count,
-                    COALESCE(vt.video_text, ''),
-                    COALESCE(s.popularity, 0.0),
-                    COALESCE(s.sentiment, 0.0),
-                    COALESCE(s.comment_quality, 0.0),
-                    s.tag_consistency,
-                    s.tag_consistency_level,
-                    v.duration_seconds,
-                    v.published_at
-                FROM videos v
-                LEFT JOIN up_info u ON u.mid = v.mid
-                LEFT JOIN video_texts vt ON vt.bvid = v.bvid
-                LEFT JOIN video_scores s ON s.bvid = v.bvid
-                """
-            )
-            rows = cursor.fetchall()
+        payload = security.decode_access_token(credentials.credentials)
+    except Exception:
+        return None
+    username = payload.get("sub")
+    if not username:
+        return None
+    user = session.exec(select(User).where(User.username == username)).first()
+    return user.id if user else None
 
-            cursor.execute("SELECT bvid, category_id FROM video_categories")
-            category_rows = cursor.fetchall()
-    finally:
-        connection.close()
 
+def load_videos(session):
+    """从 SQLModel 模型加载推荐所需的视频数据。"""
+    rows = session.exec(
+        select(
+            Video,
+            UpInfo.up_name,
+            VideoText.video_text,
+            VideoScore.popularity,
+            VideoScore.sentiment,
+            VideoScore.comment_quality,
+            VideoScore.tag_consistency,
+            VideoScore.tag_consistency_level,
+        )
+        .join(UpInfo, UpInfo.mid == Video.mid, isouter=True)
+        .join(VideoText, VideoText.bvid == Video.bvid, isouter=True)
+        .join(VideoScore, VideoScore.bvid == Video.bvid, isouter=True)
+    ).all()
+
+    categories = session.exec(select(VideoCategory)).all()
     category_map = {}
-    for bvid, category_id in category_rows:
-        category_map.setdefault(bvid, []).append(category_id)
+    for category in categories:
+        category_map.setdefault(category.bvid, []).append(category.category_id)
 
     videos = []
     for row in rows:
+        video, up_name, video_text, popularity, sentiment, comment_quality, tag_consistency, tag_level = row
         videos.append(
             {
-                "bvid": row[0],
-                "title": row[1],
-                "up_name": row[2],
-                "cover_url": row[3],
-                "view_count": row[4],
-                "like_count": row[5],
-                "favorite_count": row[6],
-                "video_text": row[7],
-                "popularity": float(row[8]),
-                "sentiment": float(row[9]),
-                "comment_quality": float(row[10]),
+                "bvid": video.bvid,
+                "title": video.title or "",
+                "up_name": up_name or "",
+                "cover_url": video.cover_url or "",
+                "mid": video.mid,
+                "view_count": video.view_count or 0,
+                "like_count": video.like_count or 0,
+                "favorite_count": video.favorite_count or 0,
+                "video_text": video_text or "",
+                "popularity": float(popularity or 0.0),
+                "sentiment": float(sentiment or 0.0),
+                "comment_quality": float(comment_quality or 0.0),
                 "tag_consistency": (
-                    float(row[11]) if row[11] is not None else None
+                    float(tag_consistency) if tag_consistency is not None else None
                 ),
-                "tag_consistency_level": row[12] or "missing",
-                "duration_seconds": int(row[13] or 0),
-                "published_at": row[14],
-                "categories": category_map.get(row[0], []),
+                "tag_consistency_level": tag_level or "missing",
+                "duration_seconds": video.duration_seconds or 0,
+                "published_at": video.published_at,
+                "categories": category_map.get(video.bvid, []),
             }
         )
     return videos
 
 
-@router.get(
-    "/categories",
-    summary="获取学习方向分类",
-    description="返回所有学习方向分类。",
-    responses={
-        200: {
-            "description": "分类列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "categories": [
-                            {
-                                "id": "programming",
-                                "name": "编程开发",
-                                "description": "编程语言、软件开发等课程",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["query", "page"],
-                                "msg": "页码必须大于等于 1",
-                                "type": "greater_than_equal",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/categories", summary="获取学习方向分类")
 def get_categories():
     """返回所有学习方向分类。"""
     categories, _ = load_categories()
@@ -513,303 +391,92 @@ def get_categories():
     }
 
 
-@router.get(
-    "/videos",
-    summary="获取分类视频列表",
-    description="按分类、分页和排序返回视频列表。",
-    responses={
-        200: {
-            "description": "视频列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "total": 120,
-                        "page": 1,
-                        "page_size": 20,
-                        "videos": [
-                            {
-                                "bvid": "BV1GJ411x7h7",
-                                "title": "Python 爬虫入门",
-                                "up_name": "某 UP 主",
-                                "cover_url": "https://example.com/cover.jpg",
-                                "view_count": 10000,
-                                "score": 0.78,
-                                "tag_consistency": 0.31,
-                                "tag_consistency_level": "normal",
-                            }
-                        ],
-                    }
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["path", "mid"],
-                                "msg": "字段应为整数",
-                                "type": "int_parsing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/videos", summary="获取分类视频列表")
 def list_videos(
-    category_id: str | None = Query(
-        None,
-        description="学习方向分类 ID，可选",
-        example="programming",
-    ),
-    page: int = Query(1, ge=1, description="页码，从 1 开始", example=1),
-    page_size: int = Query(20, ge=1, le=100, description="每页视频数量", example=20),
-    sort_by: str = Query(
-        "score",
-        description="排序方式：score、view、time",
-        example="score",
-    ),
+    category_id: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    sort_by: str = Query("score"),
+    session: Session = Depends(get_recommend_session),
 ):
     """按分类、分页和排序返回视频列表。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            category_filter = ""
-            params = []
-            if category_id:
-                category_filter = (
-                    "AND v.bvid IN ("
-                    "SELECT bvid FROM video_categories WHERE category_id = %s"
-                    ")"
-                )
-                params.append(category_id)
+    videos = load_videos(session)
+    if category_id:
+        videos = [
+            video for video in videos if category_id in video["categories"]
+        ]
 
-            cursor.execute(
-                f"SELECT COUNT(*) FROM videos v WHERE 1 = 1 {category_filter}",
-                params,
-            )
-            total = cursor.fetchone()[0]
+    for video in videos:
+        video["score"] = (
+            0.4 * video["popularity"]
+            + 0.3 * video["sentiment"]
+            + 0.3 * video["comment_quality"]
+        )
 
-            order_map = {
-                "score": f"{GLOBAL_SCORE_SQL} DESC",
-                "view": "v.view_count DESC",
-                "time": "v.published_at DESC",
-            }
-            order_by = order_map.get(sort_by, order_map["score"])
+    order_keys = {
+        "score": lambda item: item["score"],
+        "view": lambda item: item["view_count"],
+        "time": lambda item: item["published_at"] or "",
+    }
+    videos.sort(key=order_keys.get(sort_by, order_keys["score"]), reverse=True)
 
-            offset = (page - 1) * page_size
-            cursor.execute(
-                f"""
-                SELECT v.bvid, v.title, u.up_name, v.cover_url, v.view_count,
-                       {GLOBAL_SCORE_SQL} AS score,
-                       s.tag_consistency, s.tag_consistency_level
-                FROM videos v
-                LEFT JOIN up_info u ON u.mid = v.mid
-                LEFT JOIN video_scores s ON s.bvid = v.bvid
-                WHERE 1 = 1 {category_filter}
-                ORDER BY {order_by}
-                LIMIT %s OFFSET %s
-                """,
-                params + [page_size, offset],
-            )
-            rows = cursor.fetchall()
-    finally:
-        connection.close()
-
-    videos = [
-        {
-            "bvid": row[0],
-            "title": row[1],
-            "up_name": row[2],
-            "cover_url": row[3],
-            "view_count": row[4],
-            "score": round(float(row[5]), 4),
-            "tag_consistency": (
-                round(float(row[6]), 4) if row[6] is not None else None
-            ),
-            "tag_consistency_level": row[7] or "missing",
-        }
-        for row in rows
-    ]
+    start = (page - 1) * page_size
+    end = start + page_size
+    items = videos[start:end]
     return {
-        "total": total,
+        "total": len(videos),
         "page": page,
         "page_size": page_size,
-        "videos": videos,
-    }
-
-
-@router.get(
-    "/up/{mid}/videos",
-    summary="获取 UP 主视频列表",
-    description="返回指定 UP 主发布的视频列表。",
-    responses={
-        200: {
-            "description": "UP 主视频列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "mid": 456828781,
-                        "up_name": "某 UP 主",
-                        "videos": [
-                            {
-                                "bvid": "BV1GJ411x7h7",
-                                "title": "视频标题",
-                                "cover_url": "https://example.com/cover.jpg",
-                                "view_count": 10000,
-                                "score": 0.78,
-                            }
-                        ],
-                    }
-                }
-            },
-        },
-        400: {
-            "description": "请求参数错误",
-            "content": {
-                "application/json": {
-                    "example": {"detail": "duration_min 不能大于 duration_max"}
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["body", "query"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
-def list_up_videos(
-    mid: int = ApiPath(description="UP 主 MID", example=456828781)
-):
-    """返回指定 UP 主的视频列表。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT up_name FROM up_info WHERE mid = %s",
-                (mid,),
-            )
-            up_row = cursor.fetchone()
-
-            cursor.execute(
-                """
-                SELECT v.bvid, v.title, v.cover_url, v.view_count,
-                       COALESCE(s.popularity, 0) AS score
-                FROM videos v
-                LEFT JOIN video_scores s ON s.bvid = v.bvid
-                WHERE v.mid = %s
-                ORDER BY v.view_count DESC
-                """,
-                (mid,),
-            )
-            rows = cursor.fetchall()
-    finally:
-        connection.close()
-
-    return {
-        "mid": mid,
-        "up_name": up_row[0] if up_row else "",
         "videos": [
             {
-                "bvid": row[0],
-                "title": row[1],
-                "cover_url": row[2],
-                "view_count": row[3],
-                "score": round(float(row[4]), 4),
+                "bvid": item["bvid"],
+                "title": item["title"],
+                "up_name": item["up_name"],
+                "cover_url": item["cover_url"],
+                "view_count": item["view_count"],
+                "score": round(item["score"], 4),
+                "tag_consistency": item["tag_consistency"],
+                "tag_consistency_level": item["tag_consistency_level"],
             }
-            for row in rows
+            for item in items
         ],
     }
 
 
-@router.post(
-    "/recommend",
-    summary="推荐学习视频",
-    description="根据用户输入识别学习方向，返回按综合评分排序的视频列表。",
-    responses={
-        200: {
-            "description": "推荐结果",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "category": {
-                            "id": "programming",
-                            "name": "编程开发",
-                            "confidence": 0.82,
-                            "level": "high",
-                        },
-                        "candidates": [
-                            {"id": "programming", "name": "编程开发"},
-                            {"id": "ai_data", "name": "人工智能与数据"},
-                        ],
-                        "recommendations": [
-                            {
-                                "bvid": "BV1GJ411x7h7",
-                                "title": "Python 爬虫入门",
-                                "up_name": "某 UP 主",
-                                "cover_url": "https://example.com/cover.jpg",
-                                "relevance_score": 0.92,
-                                "comprehensive_score": 0.71,
-                                "score": 0.78,
-                                "raw_score": 0.82,
-                                "detail": {
-                                    "similarity": 0.92,
-                                    "popularity": 0.71,
-                                    "sentiment": 0.55,
-                                    "comment_quality": 0.61,
-                                    "tag_consistency": 0.31,
-                                    "tag_consistency_level": "normal",
-                                    "penalty": 1.0,
-                                },
-                            }
-                        ],
-                    }
-                }
-            },
-        },
-        404: {
-            "description": "视频不存在",
-            "content": {"application/json": {"example": {"detail": "视频不存在"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["path", "bvid"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/up/{mid}/videos", summary="获取 UP 主视频列表")
+def list_up_videos(
+    mid: int = ApiPath(description="UP 主 MID"),
+    session: Session = Depends(get_recommend_session),
+):
+    """返回指定 UP 主的视频列表。"""
+    up = session.get(UpInfo, mid)
+    videos = [
+        video for video in load_videos(session) if video["mid"] == mid
+    ]
+    videos.sort(key=lambda item: item["view_count"], reverse=True)
+    return {
+        "mid": mid,
+        "up_name": up.up_name if up else "",
+        "videos": [
+            {
+                "bvid": item["bvid"],
+                "title": item["title"],
+                "cover_url": item["cover_url"],
+                "view_count": item["view_count"],
+                "score": round(item["popularity"], 4),
+            }
+            for item in videos
+        ],
+    }
+
+
+@router.post("/recommend", summary="推荐学习视频")
 def recommend(
     payload: RecommendRequest,
     credentials: HTTPAuthorizationCredentials = Depends(optional_bearer_scheme),
+    session: Session = Depends(get_recommend_session),
 ):
-    """根据用户输入识别学习方向，返回综合评分排序后的视频列表。"""
+    """根据用户输入识别学习方向，返回按综合评分排序后的视频列表。"""
     categories, thresholds = load_categories()
 
     if payload.category_id:
@@ -820,30 +487,23 @@ def recommend(
             payload.query, categories, thresholds
         )
 
-    user_id = get_optional_user_id(credentials)
+    user_id = get_optional_user_id(credentials, session)
     if user_id:
-        connection = get_connection()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO search_history (user_id, keyword, category_id)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (user_id, payload.query, category.get("id", "")),
-                )
-            connection.commit()
-        finally:
-            connection.close()
+        session.add(
+            SearchHistory(
+                user_id=user_id,
+                keyword=payload.query,
+                category_id=category.get("id", ""),
+            )
+        )
+        session.commit()
 
-    videos = load_videos()
+    videos = load_videos(session)
     target_category = category.get("id")
-
     if target_category and target_category != "other":
-        videos = [video for video in videos if target_category in video["categories"]]
-
-    if not videos:
-        videos = load_videos()
+        videos = [
+            video for video in videos if target_category in video["categories"]
+        ]
 
     filters = payload.filters
     if (
@@ -855,22 +515,18 @@ def recommend(
 
     if filters.duration_min is not None:
         videos = [
-            video
-            for video in videos
+            video for video in videos
             if video.get("duration_seconds", 0) >= filters.duration_min
         ]
-
     if filters.duration_max is not None:
         videos = [
-            video
-            for video in videos
+            video for video in videos
             if video.get("duration_seconds", 0) <= filters.duration_max
         ]
 
-    similarities = compute_similarities(payload.query, videos)
-
-    scored_results = []
+    similarities = compute_similarities(payload.query, videos, session)
     tag_config = RECOMMEND_CONFIG.get("tag_consistency", {})
+    scored_results = []
     for video, similarity in zip(videos, similarities):
         relevance_score = float(similarity)
         w = payload.weights
@@ -885,205 +541,106 @@ def recommend(
             penalty = float(tag_config.get("high_risk_penalty", 0.85))
         elif video.get("tag_consistency_level") == "low":
             penalty = float(tag_config.get("low_risk_penalty", 0.95))
-
         adjusted_score = score * penalty
         scored_results.append(
-            (
-                adjusted_score,
-                relevance_score,
-                video.get("view_count", 0),
-                video.get("published_at") or "",
-                {
-                    "bvid": video["bvid"],
-                    "title": video["title"],
-                    "up_name": video["up_name"],
-                    "cover_url": video["cover_url"],
-                    "relevance_score": round(relevance_score, 4),
-                    "comprehensive_score": round(adjusted_score, 4),
-                    "score": round(adjusted_score, 4),
-                    "raw_score": round(score, 4),
-                    "detail": {
-                        "similarity": round(relevance_score, 4),
-                        "popularity": round(video["popularity"], 4),
-                        "sentiment": round(video["sentiment"], 4),
-                        "comment_quality": round(
-                            video["comment_quality"], 4
-                        ),
-                        "tag_consistency": video.get("tag_consistency"),
-                        "tag_consistency_level": video.get(
-                            "tag_consistency_level", "missing"
-                        ),
-                        "penalty": penalty,
-                    },
-                },
-            )
+            {
+                "adjusted_score": adjusted_score,
+                "relevance_score": relevance_score,
+                "view_count": video.get("view_count", 0),
+                "published_at": video.get("published_at") or "",
+                "bvid": video["bvid"],
+                "title": video["title"],
+                "up_name": video["up_name"],
+                "cover_url": video["cover_url"],
+                "raw_score": score,
+                "popularity": video["popularity"],
+                "sentiment": video["sentiment"],
+                "comment_quality": video["comment_quality"],
+                "tag_consistency": video["tag_consistency"],
+                "tag_consistency_level": video["tag_consistency_level"],
+                "penalty": penalty,
+            }
         )
 
-    if filters.sort_by == "relevance":
-        scored_results.sort(key=lambda item: item[1], reverse=True)
-    elif filters.sort_by == "view":
-        scored_results.sort(key=lambda item: item[2], reverse=True)
-    elif filters.sort_by == "time":
-        scored_results.sort(key=lambda item: item[3], reverse=True)
-    else:
-        scored_results.sort(key=lambda item: item[0], reverse=True)
+    sort_key = {
+        "relevance": lambda item: item["relevance_score"],
+        "view": lambda item: item["view_count"],
+        "time": lambda item: item["published_at"],
+    }.get(filters.sort_by, lambda item: item["adjusted_score"])
+    scored_results.sort(key=sort_key, reverse=True)
 
-    results = [item[4] for item in scored_results]
     start = (payload.page - 1) * payload.limit
     end = start + payload.limit
+    results = [
+        {
+            "bvid": item["bvid"],
+            "title": item["title"],
+            "up_name": item["up_name"],
+            "cover_url": item["cover_url"],
+            "relevance_score": round(item["relevance_score"], 4),
+            "comprehensive_score": round(item["adjusted_score"], 4),
+            "score": round(item["adjusted_score"], 4),
+            "raw_score": round(item["raw_score"], 4),
+            "detail": {
+                "similarity": round(item["relevance_score"], 4),
+                "popularity": round(item["popularity"], 4),
+                "sentiment": round(item["sentiment"], 4),
+                "comment_quality": round(item["comment_quality"], 4),
+                "tag_consistency": item["tag_consistency"],
+                "tag_consistency_level": item["tag_consistency_level"],
+                "penalty": item["penalty"],
+            },
+        }
+        for item in scored_results[start:end]
+    ]
 
     return {
         "category": category,
         "candidates": candidates,
-        "recommendations": results[start:end],
+        "recommendations": results,
     }
 
 
-@router.get(
-    "/videos/{bvid}",
-    summary="获取视频详情",
-    description="返回单个视频的详情、UP 主信息和标签。",
-    responses={
-        200: {
-            "description": "视频详情",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "bvid": "BV1GJ411x7h7",
-                        "title": "视频标题",
-                        "description": "视频简介",
-                        "up_name": "某 UP 主",
-                        "cover_url": "https://example.com/cover.jpg",
-                        "tags": ["Python", "教程"],
-                    }
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["query", "limit"],
-                                "msg": "数值必须在 1 到 100 之间",
-                                "type": "less_than_equal",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/videos/{bvid}", summary="获取视频详情")
 def get_video(
-    bvid: str = ApiPath(description="视频 BV 号", example="BV1GJ411x7h7")
+    bvid: str = ApiPath(description="视频 BV 号"),
+    session: Session = Depends(get_recommend_session),
 ):
     """返回单个视频的详情、UP 主信息和标签。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT * FROM videos WHERE bvid = %s", (bvid,))
-            row = cursor.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="视频不存在")
+    video = session.get(Video, bvid)
+    if not video:
+        raise HTTPException(status_code=404, detail="视频不存在")
 
-            columns = [column[0] for column in cursor.description]
-            video = dict(zip(columns, row))
-
-            cursor.execute(
-                "SELECT up_name FROM up_info WHERE mid = %s",
-                (video.get("mid", 0),),
-            )
-            up_row = cursor.fetchone()
-
-            cursor.execute(
-                "SELECT tag FROM video_tags WHERE bvid = %s",
-                (bvid,),
-            )
-            tags = [item[0] for item in cursor.fetchall()]
-    finally:
-        connection.close()
-
-    video = {key: serialize_value(value) for key, value in video.items()}
-    video["up_name"] = up_row[0] if up_row else ""
-    video["tags"] = tags
-    return video
+    up = session.get(UpInfo, video.mid)
+    tags = session.exec(
+        select(VideoTag.tag).where(VideoTag.bvid == bvid)
+    ).all()
+    data = video.model_dump()
+    data = {column: serialize_value(value) for column, value in data.items()}
+    data["up_name"] = up.up_name if up else ""
+    data["tags"] = tags
+    return data
 
 
-@router.get(
-    "/videos/{bvid}/comments",
-    summary="获取视频评论",
-    description="按游标分页返回视频评论。",
-    responses={
-        200: {
-            "description": "评论列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "items": [
-                            {
-                                "rpid": 1,
-                                "bvid": "BV1GJ411x7h7",
-                                "message": "讲得很清楚",
-                            }
-                        ],
-                        "next_cursor": 2,
-                    }
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["query", "limit"],
-                                "msg": "数值必须在 1 到 200 之间",
-                                "type": "less_than_equal",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/videos/{bvid}/comments", summary="获取视频评论")
 def get_video_comments(
-    bvid: str = ApiPath(description="视频 BV 号", example="BV1GJ411x7h7"),
-    cursor: int = Query(
-        0,
-        ge=0,
-        description="分页游标，传上一次返回的 next_cursor",
-        example=0,
-    ),
-    limit: int = Query(20, ge=1, le=100, description="返回评论数量", example=20),
+    bvid: str = ApiPath(description="视频 BV 号"),
+    cursor: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    session: Session = Depends(get_recommend_session),
 ):
     """按游标分页返回视频评论。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cur:
-            cur.execute(
-                """
-                SELECT * FROM comments
-                WHERE bvid = %s AND rpid > %s
-                ORDER BY rpid
-                LIMIT %s
-                """,
-                (bvid, cursor, limit),
-            )
-            rows = cur.fetchall()
-            columns = [column[0] for column in cur.description]
-    finally:
-        connection.close()
-
+    rows = session.exec(
+        select(Comment)
+        .where(Comment.bvid == bvid, Comment.rpid > cursor)
+        .order_by(Comment.rpid)
+        .limit(limit)
+    ).all()
     comments = [
         {
             column: serialize_value(value)
-            for column, value in zip(columns, row)
+            for column, value in row.__dict__.items()
+            if not column.startswith("_")
         }
         for row in rows
     ]
@@ -1091,78 +648,25 @@ def get_video_comments(
     return {"items": comments, "next_cursor": next_cursor}
 
 
-@router.get(
-    "/videos/{bvid}/danmaku",
-    summary="获取视频弹幕",
-    description="按游标分页返回视频弹幕。",
-    responses={
-        200: {
-            "description": "弹幕列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "items": [
-                            {
-                                "id": 1,
-                                "bvid": "BV1GJ411x7h7",
-                                "content": "学到了",
-                            }
-                        ],
-                        "next_cursor": 2,
-                    }
-                }
-            },
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["path", "bvid"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/videos/{bvid}/danmaku", summary="获取视频弹幕")
 def get_video_danmaku(
-    bvid: str = ApiPath(description="视频 BV 号", example="BV1GJ411x7h7"),
-    cursor: int = Query(
-        0,
-        ge=0,
-        description="分页游标，传上一次返回的 next_cursor",
-        example=0,
-    ),
-    limit: int = Query(50, ge=1, le=200, description="返回弹幕数量", example=50),
+    bvid: str = ApiPath(description="视频 BV 号"),
+    cursor: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    session: Session = Depends(get_recommend_session),
 ):
     """按游标分页返回视频弹幕。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cur:
-            cur.execute(
-                """
-                SELECT * FROM danmaku
-                WHERE bvid = %s AND id > %s
-                ORDER BY id
-                LIMIT %s
-                """,
-                (bvid, cursor, limit),
-            )
-            rows = cur.fetchall()
-            columns = [column[0] for column in cur.description]
-    finally:
-        connection.close()
-
+    rows = session.exec(
+        select(Danmaku)
+        .where(Danmaku.bvid == bvid, Danmaku.id > cursor)
+        .order_by(Danmaku.id)
+        .limit(limit)
+    ).all()
     danmaku = [
         {
             column: serialize_value(value)
-            for column, value in zip(columns, row)
+            for column, value in row.__dict__.items()
+            if not column.startswith("_")
         }
         for row in rows
     ]
@@ -1170,148 +674,51 @@ def get_video_danmaku(
     return {"items": danmaku, "next_cursor": next_cursor}
 
 
-@router.get(
-    "/videos/{bvid}/subtitles",
-    summary="获取视频字幕",
-    description="返回视频的全部分段字幕。",
-    responses={
-        200: {
-            "description": "字幕列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "items": [
-                            {
-                                "id": 1,
-                                "bvid": "BV1GJ411x7h7",
-                                "language": "ai-zh",
-                                "content": "大家好",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-        404: {
-            "description": "视频分析数据不存在",
-            "content": {"application/json": {"example": {"detail": "视频分析数据不存在"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["path", "bvid"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@router.get("/videos/{bvid}/subtitles", summary="获取视频字幕")
 def get_video_subtitles(
-    bvid: str = ApiPath(description="视频 BV 号", example="BV1GJ411x7h7")
+    bvid: str = ApiPath(description="视频 BV 号"),
+    session: Session = Depends(get_recommend_session),
 ):
     """返回视频的全部分段字幕。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cur:
-            cur.execute(
-                """
-                SELECT * FROM subtitles
-                WHERE bvid = %s
-                ORDER BY cid, page, start_time
-                """,
-                (bvid,),
-            )
-            rows = cur.fetchall()
-            columns = [column[0] for column in cur.description]
-    finally:
-        connection.close()
-
+    rows = session.exec(
+        select(Subtitle)
+        .where(Subtitle.bvid == bvid)
+        .order_by(Subtitle.cid, Subtitle.page, Subtitle.start_time)
+    ).all()
     subtitles = [
         {
             column: serialize_value(value)
-            for column, value in zip(columns, row)
+            for column, value in row.__dict__.items()
+            if not column.startswith("_")
         }
         for row in rows
     ]
     return {"items": subtitles}
 
 
-@router.get(
-    "/videos/{bvid}/analysis",
-    summary="获取视频分析结果",
-    description="返回视频的评分、计数、关键词和分类提示。",
-    responses={
-        200: {
-            "description": "视频分析结果",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "bvid": "BV1GJ411x7h7",
-                        "popularity": 0.78,
-                        "sentiment": 0.55,
-                        "comment_quality": 0.61,
-                        "tag_consistency": 0.31,
-                        "tag_consistency_level": "normal",
-                        "danmaku_count": 500,
-                        "comment_count": 120,
-                        "subtitle_count": 300,
-                        "keywords": [{"word": "函数", "weight": 0.0}],
-                        "category_hint": "编程开发",
-                    }
-                }
-            },
-        }
-    },
-)
+@router.get("/videos/{bvid}/analysis", summary="获取视频分析结果")
 def get_video_analysis(
-    bvid: str = ApiPath(description="视频 BV 号", example="BV1GJ411x7h7")
+    bvid: str = ApiPath(description="视频 BV 号"),
+    session: Session = Depends(get_recommend_session),
 ):
     """返回视频的评分、计数、关键词和分类提示。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT COALESCE(popularity, 0.0),
-                       COALESCE(sentiment, 0.0),
-                       COALESCE(comment_quality, 0.0),
-                       tag_consistency,
-                       tag_consistency_level,
-                       danmaku_count, comment_count, subtitle_count,
-                       keywords, category_hint
-                FROM video_scores
-                WHERE bvid = %s
-                """,
-                (bvid,),
-            )
-            row = cursor.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="视频分析数据不存在")
-    finally:
-        connection.close()
+    row = session.get(VideoScore, bvid)
+    if not row:
+        raise HTTPException(status_code=404, detail="视频分析数据不存在")
 
-    keywords = [word for word in (row[8] or "").split(",") if word]
+    keywords = [word for word in (row.keywords or "").split(",") if word]
     return {
         "bvid": bvid,
-        "popularity": float(row[0]),
-        "sentiment": float(row[1]),
-        "comment_quality": float(row[2]),
+        "popularity": float(row.popularity or 0.0),
+        "sentiment": float(row.sentiment or 0.0),
+        "comment_quality": float(row.comment_quality or 0.0),
         "tag_consistency": (
-            float(row[3]) if row[3] is not None else None
+            float(row.tag_consistency) if row.tag_consistency is not None else None
         ),
-        "tag_consistency_level": row[4] or "missing",
-        "danmaku_count": row[5],
-        "comment_count": row[6],
-        "subtitle_count": row[7],
+        "tag_consistency_level": row.tag_consistency_level or "missing",
+        "danmaku_count": row.danmaku_count,
+        "comment_count": row.comment_count,
+        "subtitle_count": row.subtitle_count,
         "keywords": [{"word": word, "weight": 0.0} for word in keywords],
-        "category_hint": row[9],
+        "category_hint": row.category_hint,
     }
-

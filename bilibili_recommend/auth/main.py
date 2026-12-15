@@ -1,26 +1,28 @@
-"""FastAPI auth backend."""
+"""FastAPI auth backend backed by SQLModel."""
 
+import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlmodel import Session, select
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import database
 import recommend
 import security
 from config import DEFAULT_AVATAR
-from schemas import (
-    LoginRequest,
-    ProfileUpdate,
-    RegisterRequest,
-    UserOut,
-)
+from models import LoginAttempt, SearchHistory, User
+from schemas import LoginRequest, ProfileUpdate, RegisterRequest, UserOut
 
 
 app = FastAPI(title="Bilibili Learning Auth")
 app.include_router(recommend.router)
 bearer_scheme = HTTPBearer(auto_error=False)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,25 +34,24 @@ app.add_middleware(
 
 
 def get_db():
-    """提供一个 MySQL 连接，请求结束后自动关闭。"""
-    connection = database.get_connection()
+    """提供一个 SQLModel Session，请求结束后自动关闭。"""
+    session = database.get_session()
     try:
-        yield connection
+        yield session
     finally:
-        connection.close()
+        session.close()
 
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    connection=Depends(get_db),
+    session: Session = Depends(get_db),
 ):
     """从 Bearer Token 中解析当前登录用户，未认证时返回 401。"""
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=401, detail="未登录")
 
-    token = credentials.credentials
     try:
-        payload = security.decode_access_token(token)
+        payload = security.decode_access_token(credentials.credentials)
     except Exception as exc:
         raise HTTPException(status_code=401, detail="登录已过期") from exc
 
@@ -58,21 +59,17 @@ def get_current_user(
     if not username:
         raise HTTPException(status_code=401, detail="登录已过期")
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT id, username, avatar, created_at FROM users WHERE username = %s",
-            (username,),
-        )
-        row = cursor.fetchone()
-
-    if not row:
+    user = session.exec(
+        select(User).where(User.username == username)
+    ).first()
+    if not user:
         raise HTTPException(status_code=401, detail="用户不存在")
 
     return {
-        "id": row[0],
-        "username": row[1],
-        "avatar": row[2],
-        "created_at": row[3],
+        "id": user.id,
+        "username": user.username,
+        "avatar": user.avatar,
+        "created_at": user.created_at,
     }
 
 
@@ -86,23 +83,13 @@ def lock_seconds(fail_count):
 
 @app.on_event("startup")
 def on_startup():
-    """应用启动时创建认证和用户功能所需的数据表。"""
+    """应用启动时创建 SQLModel 数据表。"""
     database.ensure_tables()
 
 
-@app.get(
-    "/api/health",
-    summary="健康检查",
-    description="返回后端服务是否正常运行的简单状态。",
-    responses={
-        200: {
-            "description": "服务正常",
-            "content": {"application/json": {"example": {"status": "ok"}}},
-        }
-    },
-)
+@app.get("/api/health")
 def health():
-    """健康检查接口，用于确认后端服务是否正常运行。"""
+    """健康检查接口。"""
     return {"status": "ok"}
 
 
@@ -110,64 +97,26 @@ def health():
     "/api/auth/register",
     status_code=201,
     summary="注册账号",
-    description="创建新用户，保存密码哈希，并返回 JWT Token。",
-    responses={
-        201: {
-            "description": "注册成功",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "message": "注册成功",
-                        "token": "JWT Token",
-                        "user": {
-                            "username": "zhangsan",
-                            "avatar": "https://example.com/default-avatar.png",
-                        },
-                    }
-                }
-            },
-        },
-        409: {
-            "description": "用户名已存在",
-            "content": {"application/json": {"example": {"detail": "用户名已存在"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["body", "username"],
-                                "msg": "用户名格式不正确",
-                                "type": "value_error",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
 )
-def register(payload: RegisterRequest, connection=Depends(get_db)):
+def register(
+    payload: RegisterRequest,
+    session: Session = Depends(get_db),
+):
     """注册新用户：检查用户名唯一，保存密码哈希，并签发 JWT。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT id FROM users WHERE username = %s",
-            (payload.username,),
-        )
-        if cursor.fetchone():
-            raise HTTPException(status_code=409, detail="用户名已存在")
+    existing = session.exec(
+        select(User).where(User.username == payload.username)
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="用户名已存在")
 
-        password_hash = security.hash_password(payload.password)
-        cursor.execute(
-            """
-            INSERT INTO users (username, password_hash, avatar)
-            VALUES (%s, %s, %s)
-            """,
-            (payload.username, password_hash, DEFAULT_AVATAR),
-        )
-    connection.commit()
+    user = User(
+        username=payload.username,
+        password_hash=security.hash_password(payload.password),
+        avatar=DEFAULT_AVATAR,
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
 
     token = security.create_access_token(payload.username)
     return {
@@ -180,160 +129,78 @@ def register(payload: RegisterRequest, connection=Depends(get_db)):
     }
 
 
-@app.post(
-    "/api/auth/login",
-    summary="登录账号",
-    description="校验用户名和密码，登录成功后返回 JWT Token。",
-    responses={
-        200: {
-            "description": "登录成功",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "message": "登录成功",
-                        "token": "JWT Token",
-                        "user": {"username": "zhangsan", "avatar": "https://example.com/default-avatar.png"},
-                    }
-                }
-            },
-        },
-        400: {
-            "description": "用户名或密码错误",
-            "content": {"application/json": {"example": {"detail": "用户名或密码错误"}}},
-        },
-        429: {
-            "description": "尝试次数过多，账号暂时锁定",
-            "content": {"application/json": {"example": {"detail": "尝试次数过多，请稍后再试"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["body", "password"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
-def login(payload: LoginRequest, connection=Depends(get_db)):
+@app.post("/api/auth/login", summary="登录账号")
+def login(
+    payload: LoginRequest,
+    session: Session = Depends(get_db),
+):
     """登录用户，并处理失败次数统计和账号锁定。"""
     now = datetime.now()
+    attempt = session.get(LoginAttempt, payload.username)
+    fail_count = attempt.fail_count if attempt else 0
+    locked_until = attempt.locked_until if attempt else None
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT fail_count, locked_until FROM login_attempts WHERE username = %s",
-            (payload.username,),
-        )
-        attempt = cursor.fetchone()
+    if locked_until and locked_until > now:
+        raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
 
-        fail_count = attempt[0] if attempt else 0
-        locked_until = attempt[1] if attempt else None
+    user = session.exec(
+        select(User).where(User.username == payload.username)
+    ).first()
+    password_ok = bool(
+        user and security.verify_password(payload.password, user.password_hash)
+    )
 
-        if locked_until and locked_until > now:
-            raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
-
-        cursor.execute(
-            "SELECT username, password_hash, avatar, created_at "
-            "FROM users WHERE username = %s",
-            (payload.username,),
-        )
-        user = cursor.fetchone()
-
-        password_ok = bool(
-            user and security.verify_password(payload.password, user[1])
-        )
-
-        if not password_ok:
-            fail_count += 1
-            duration = lock_seconds(fail_count)
-            locked_until = now + timedelta(seconds=duration) if duration else None
-            cursor.execute(
-                """
-                INSERT INTO login_attempts (username, fail_count, locked_until)
-                VALUES (%s, %s, %s)
-                ON DUPLICATE KEY UPDATE
-                    fail_count = VALUES(fail_count),
-                    locked_until = VALUES(locked_until)
-                """,
-                (payload.username, fail_count, locked_until),
+    if not password_ok:
+        fail_count += 1
+        duration = lock_seconds(fail_count)
+        locked_until = now + timedelta(seconds=duration) if duration else None
+        if attempt:
+            attempt.fail_count = fail_count
+            attempt.locked_until = locked_until
+        else:
+            session.add(
+                LoginAttempt(
+                    username=payload.username,
+                    fail_count=fail_count,
+                    locked_until=locked_until,
+                )
             )
-            connection.commit()
-            if locked_until:
-                raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
-            raise HTTPException(status_code=400, detail="用户名或密码错误")
+        session.commit()
+        if locked_until:
+            raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
+        raise HTTPException(status_code=400, detail="用户名或密码错误")
 
-        cursor.execute(
-            """
-            INSERT INTO login_attempts (username, fail_count, locked_until)
-            VALUES (%s, 0, NULL)
-            ON DUPLICATE KEY UPDATE
-                fail_count = 0,
-                locked_until = NULL
-            """,
-            (payload.username,),
+    if attempt:
+        attempt.fail_count = 0
+        attempt.locked_until = None
+    else:
+        session.add(
+            LoginAttempt(
+                username=payload.username,
+                fail_count=0,
+                locked_until=None,
+            )
         )
-    connection.commit()
+    session.commit()
 
-    token = security.create_access_token(user[0])
+    token = security.create_access_token(user.username)
     return {
         "message": "登录成功",
         "token": token,
         "user": {
-            "username": user[0],
-            "avatar": user[2],
+            "username": user.username,
+            "avatar": user.avatar,
         },
     }
 
 
-@app.post(
-    "/api/auth/logout",
-    summary="退出登录",
-    description="返回退出成功；JWT 无状态，实际由前端删除 Token。",
-    responses={
-        200: {
-            "description": "退出成功",
-            "content": {"application/json": {"example": {"message": "已退出登录"}}},
-        }
-    },
-)
+@app.post("/api/auth/logout", summary="退出登录")
 def logout():
     """退出登录。JWT 无状态，实际由前端删除 Token。"""
-    # JWT 是无状态的，登出由前端删除 Token 完成。
     return {"message": "已退出登录"}
 
 
-@app.get(
-    "/api/user/profile",
-    response_model=UserOut,
-    summary="获取当前用户资料",
-    description="返回当前登录用户的用户名、头像和创建时间。",
-    responses={
-        200: {
-            "description": "当前用户资料",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "username": "zhangsan",
-                        "avatar": "https://example.com/default-avatar.png",
-                        "created_at": "2026-10-21 10:00:00",
-                    }
-                }
-            },
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-    },
-)
+@app.get("/api/user/profile", response_model=UserOut, summary="获取当前用户资料")
 def get_profile(user=Depends(get_current_user)):
     """返回当前登录用户的基本资料。"""
     created_at = user["created_at"]
@@ -346,70 +213,30 @@ def get_profile(user=Depends(get_current_user)):
     }
 
 
-@app.put(
-    "/api/user/profile",
-    response_model=UserOut,
-    summary="更新当前用户资料",
-    description="更新当前登录用户资料，目前只支持修改头像。",
-    responses={
-        200: {
-            "description": "更新后的用户资料",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "username": "zhangsan",
-                        "avatar": "https://example.com/avatar.png",
-                        "created_at": "2026-10-21 10:00:00",
-                    }
-                }
-            },
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-        422: {
-            "description": "请求参数校验失败",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "detail": [
-                            {
-                                "loc": ["body", "avatar"],
-                                "msg": "字段必填",
-                                "type": "missing",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    },
-)
+@app.put("/api/user/profile", response_model=UserOut, summary="更新当前用户资料")
 def update_profile(
     payload: ProfileUpdate,
     user=Depends(get_current_user),
-    connection=Depends(get_db),
+    session: Session = Depends(get_db),
 ):
-    """更新当前用户资料，目前仅支持修改头像。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "UPDATE users SET avatar = %s WHERE username = %s",
-            (payload.avatar, user["username"]),
-        )
-        cursor.execute(
-            "SELECT username, avatar, created_at FROM users WHERE username = %s",
-            (user["username"],),
-        )
-        row = cursor.fetchone()
-    connection.commit()
+    """更新当前用户头像。"""
+    db_user = session.exec(
+        select(User).where(User.username == user["username"])
+    ).first()
+    if not db_user:
+        raise HTTPException(status_code=401, detail="用户不存在")
 
-    created_at = row[2]
+    db_user.avatar = payload.avatar
+    session.add(db_user)
+    session.commit()
+    session.refresh(db_user)
+
+    created_at = db_user.created_at
     if hasattr(created_at, "strftime"):
         created_at = created_at.strftime("%Y-%m-%d %H:%M:%S")
     return {
-        "username": row[0],
-        "avatar": row[1],
+        "username": db_user.username,
+        "avatar": db_user.avatar,
         "created_at": str(created_at),
     }
 
@@ -418,56 +245,28 @@ def update_profile(
     "/api/user/search_history",
     summary="获取搜索历史",
     description="返回当前用户最近 100 条搜索历史。",
-    responses={
-        200: {
-            "description": "搜索历史列表",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "history": [
-                            {
-                                "keyword": "Python",
-                                "category_id": "programming",
-                                "created_at": "2026-10-21 10:00:00",
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-    },
 )
 def get_search_history(
     user=Depends(get_current_user),
-    connection=Depends(get_db),
+    session: Session = Depends(get_db),
 ):
-    """查询当前用户最近的 100 条搜索历史。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT keyword, category_id, created_at
-            FROM search_history
-            WHERE user_id = %s
-            ORDER BY id DESC
-            LIMIT 100
-            """,
-            (user["id"],),
-        )
-        rows = cursor.fetchall()
+    """查询当前用户最近的搜索历史。"""
+    rows = session.exec(
+        select(SearchHistory)
+        .where(SearchHistory.user_id == user["id"])
+        .order_by(SearchHistory.id.desc())
+        .limit(100)
+    ).all()
 
     history = []
     for row in rows:
-        created_at = row[2]
+        created_at = row.created_at
         if hasattr(created_at, "strftime"):
             created_at = created_at.strftime("%Y-%m-%d %H:%M:%S")
         history.append(
             {
-                "keyword": row[0],
-                "category_id": row[1],
+                "keyword": row.keyword,
+                "category_id": row.category_id,
                 "created_at": str(created_at),
             }
         )
@@ -477,28 +276,16 @@ def get_search_history(
 @app.delete(
     "/api/user/search_history",
     summary="清空搜索历史",
-    description="删除当前用户的全部搜索历史。",
-    responses={
-        200: {
-            "description": "清空成功",
-            "content": {"application/json": {"example": {"message": "已清空搜索历史"}}},
-        },
-        401: {
-            "description": "未登录",
-            "content": {"application/json": {"example": {"detail": "未登录"}}},
-        },
-    },
 )
 def clear_search_history(
     user=Depends(get_current_user),
-    connection=Depends(get_db),
+    session: Session = Depends(get_db),
 ):
     """清空当前用户的搜索历史。"""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "DELETE FROM search_history WHERE user_id = %s",
-            (user["id"],),
-        )
-    connection.commit()
+    rows = session.exec(
+        select(SearchHistory).where(SearchHistory.user_id == user["id"])
+    ).all()
+    for row in rows:
+        session.delete(row)
+    session.commit()
     return {"message": "已清空搜索历史"}
-

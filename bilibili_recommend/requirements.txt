@@ -1,12 +1,12 @@
 fastapi
 uvicorn[standard]
-pymysql
+pymysql>=1.1.0
+sqlmodel
 argon2-cffi
 PyJWT
 scikit-learn
-pyyaml
+PyYAML
 jieba
 snownlp
 numpy
 sentence-transformers
-

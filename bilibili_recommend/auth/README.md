@@ -6,7 +6,7 @@ FastAPI 登录后端。
 
 ```powershell
 cd C:\course\data\bilibili_recommend\auth
-pip install -r requirements.txt
+pip install -r ..\requirements.txt
 ```
 
 ## 配置

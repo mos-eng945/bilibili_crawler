@@ -1,56 +1,36 @@
-"""Database helpers for the auth backend."""
+"""SQLModel database helpers for the auth backend."""
 
-import pymysql
+import sys
+from pathlib import Path
+
+from sqlmodel import SQLModel, Session, create_engine
+from urllib.parse import quote_plus
 
 from config import MYSQL_CONFIG
 
 
-USERS_DDL = """
-CREATE TABLE IF NOT EXISTS users (
-    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
-    username      VARCHAR(20) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    avatar        VARCHAR(512) DEFAULT '',
-    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-"""
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-LOGIN_ATTEMPTS_DDL = """
-CREATE TABLE IF NOT EXISTS login_attempts (
-    username     VARCHAR(20) PRIMARY KEY,
-    fail_count   INT DEFAULT 0,
-    locked_until DATETIME NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-"""
+DATABASE_URL = (
+    f"mysql+pymysql://{quote_plus(MYSQL_CONFIG['user'])}:"
+    f"{quote_plus(MYSQL_CONFIG['password'])}"
+    f"@{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}/{MYSQL_CONFIG['database']}"
+    f"?charset={MYSQL_CONFIG['charset']}"
+)
 
 
-SEARCH_HISTORY_DDL = """
-CREATE TABLE IF NOT EXISTS search_history (
-    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
-    user_id     BIGINT NOT NULL,
-    keyword     VARCHAR(200) DEFAULT '',
-    category_id VARCHAR(64) DEFAULT '',
-    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-    KEY idx_user (user_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-"""
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
-def get_connection():
-    """创建并返回一个 MySQL 连接。"""
-    return pymysql.connect(**MYSQL_CONFIG)
+def get_session():
+    """创建并返回一个 SQLModel Session。"""
+    return Session(engine)
 
 
 def ensure_tables():
-    """确保认证和用户功能所需的表都存在。"""
-    connection = get_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(USERS_DDL)
-            cursor.execute(LOGIN_ATTEMPTS_DDL)
-            cursor.execute(SEARCH_HISTORY_DDL)
-        connection.commit()
-    finally:
-        connection.close()
+    """确保项目使用的 SQLModel 数据表都存在。"""
+    import models  # noqa: F401
+
+    SQLModel.metadata.create_all(engine)
 

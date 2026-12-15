@@ -1,42 +1,13 @@
-"""Import danmaku, comments and AI subtitles from per-video folders."""
+"""Import danmaku, comments and subtitles from crawler output with SQLModel."""
 
 import csv
 import json
 from datetime import datetime
-from pathlib import Path
 
-from db import get_connection
+from sqlmodel import select
 
-
-DANMAKU_FIELDS = [
-    "id",
-    "bvid",
-    "time_text",
-    "time_seconds",
-    "weight",
-    "content",
-    "hash",
-    "send_time",
-    "pool",
-]
-
-COMMENT_FIELDS = [
-    "rpid",
-    "bvid",
-    "mid",
-    "user_name",
-    "user_level",
-    "sex",
-    "vip",
-    "message",
-    "ctime_text",
-    "ctime",
-    "like_count",
-    "reply_count",
-    "state",
-    "ip_location",
-    "image_urls",
-]
+from models import Comment, Danmaku, Subtitle
+from session import get_session
 
 
 def to_int(value):
@@ -54,7 +25,6 @@ def parse_datetime(value):
     text = str(value).strip()
     if not text:
         return None
-
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
@@ -62,7 +32,6 @@ def parse_datetime(value):
             parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
         except ValueError:
             return None
-
     return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -86,7 +55,7 @@ def extract_bvid(folder):
     return name
 
 
-def import_danmaku(path, bvid, cursor):
+def import_danmaku(path, bvid, session):
     """导入单个弹幕 CSV 文件。"""
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
@@ -94,33 +63,25 @@ def import_danmaku(path, bvid, cursor):
             danmaku_id = to_int(row.get("弹幕id") or row.get("id"))
             if not danmaku_id:
                 continue
-
             time_text = row.get("出现时间") or row.get("time_text") or ""
-            values = {
-                "id": danmaku_id,
-                "bvid": bvid,
-                "time_text": time_text,
-                "time_seconds": hms_to_seconds(time_text),
-                "weight": to_int(row.get("权重") or row.get("weight")),
-                "content": row.get("内容") or row.get("content") or "",
-                "hash": row.get("哈希") or row.get("hash") or "",
-                "send_time": parse_datetime(row.get("发送时间") or row.get("send_time")),
-                "pool": to_int(row.get("弹幕池") or row.get("pool")),
-            }
-
-            columns = ", ".join(DANMAKU_FIELDS)
-            placeholders = ", ".join(["%s"] * len(DANMAKU_FIELDS))
-            updates = ", ".join(
-                [f"{name} = new.{name}" for name in DANMAKU_FIELDS if name != "id"]
+            item = session.get(Danmaku, danmaku_id)
+            if not item:
+                item = Danmaku()
+                session.add(item)
+            item.id = danmaku_id
+            item.bvid = bvid
+            item.time_text = time_text
+            item.time_seconds = hms_to_seconds(time_text)
+            item.weight = to_int(row.get("权重") or row.get("weight"))
+            item.content = row.get("内容") or row.get("content") or ""
+            item.hash = row.get("哈希") or row.get("hash") or ""
+            item.send_time = parse_datetime(
+                row.get("发送时间") or row.get("send_time")
             )
-            sql = (
-                f"INSERT INTO danmaku ({columns}) VALUES ({placeholders}) "
-                f"AS new ON DUPLICATE KEY UPDATE {updates}"
-            )
-            cursor.execute(sql, [values[name] for name in DANMAKU_FIELDS])
+            item.pool = to_int(row.get("弹幕池") or row.get("pool"))
 
 
-def import_comments(path, bvid, cursor):
+def import_comments(path, bvid, session):
     """导入单个评论 CSV 文件。"""
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
@@ -128,39 +89,29 @@ def import_comments(path, bvid, cursor):
             rpid = to_int(row.get("rpid"))
             if not rpid:
                 continue
-
             ctime_text = row.get("ctime_text") or ""
-            values = {
-                "rpid": rpid,
-                "bvid": bvid,
-                "mid": to_int(row.get("mid")),
-                "user_name": row.get("user_name") or "",
-                "user_level": to_int(row.get("user_level")),
-                "sex": row.get("sex") or "",
-                "vip": to_int(row.get("vip")),
-                "message": row.get("message") or "",
-                "ctime_text": ctime_text,
-                "ctime": parse_datetime(ctime_text),
-                "like_count": to_int(row.get("like") or row.get("like_count")),
-                "reply_count": to_int(row.get("reply_count")),
-                "state": to_int(row.get("state")),
-                "ip_location": row.get("ip_location") or "",
-                "image_urls": row.get("image_urls") or "",
-            }
-
-            columns = ", ".join(COMMENT_FIELDS)
-            placeholders = ", ".join(["%s"] * len(COMMENT_FIELDS))
-            updates = ", ".join(
-                [f"{name} = new.{name}" for name in COMMENT_FIELDS if name != "rpid"]
-            )
-            sql = (
-                f"INSERT INTO comments ({columns}) VALUES ({placeholders}) "
-                f"AS new ON DUPLICATE KEY UPDATE {updates}"
-            )
-            cursor.execute(sql, [values[name] for name in COMMENT_FIELDS])
+            item = session.get(Comment, rpid)
+            if not item:
+                item = Comment()
+                session.add(item)
+            item.rpid = rpid
+            item.bvid = bvid
+            item.mid = to_int(row.get("mid"))
+            item.user_name = row.get("user_name") or ""
+            item.user_level = to_int(row.get("user_level"))
+            item.sex = row.get("sex") or ""
+            item.vip = to_int(row.get("vip"))
+            item.message = row.get("message") or ""
+            item.ctime_text = ctime_text
+            item.ctime = parse_datetime(ctime_text)
+            item.like_count = to_int(row.get("like") or row.get("like_count"))
+            item.reply_count = to_int(row.get("reply_count"))
+            item.state = to_int(row.get("state"))
+            item.ip_location = row.get("ip_location") or ""
+            item.image_urls = row.get("image_urls") or ""
 
 
-def import_subtitle(path, bvid, cursor):
+def import_subtitle(path, bvid, session):
     """导入单个字幕 JSON 文件，并写入语言信息。"""
     with path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
@@ -176,63 +127,51 @@ def import_subtitle(path, bvid, cursor):
         content = item.get("content") or ""
         if not content:
             continue
-
-        cursor.execute(
-            """
-            INSERT INTO subtitles (
-                bvid, cid, page, language, language_name,
-                start_time, end_time, content
+        existing = session.exec(
+            select(Subtitle).where(
+                Subtitle.bvid == bvid,
+                Subtitle.cid == cid,
+                Subtitle.page == page,
+                Subtitle.language == language,
+                Subtitle.start_time == start_time,
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            AS new
-            ON DUPLICATE KEY UPDATE
-                language_name = new.language_name,
-                end_time = new.end_time,
-                content = new.content
-            """,
-            (
-                bvid,
-                cid,
-                page,
-                language,
-                language_name,
-                start_time,
-                float(item.get("to", 0) or 0),
-                content,
-            ),
-        )
+        ).first()
+        if not existing:
+            existing = Subtitle()
+            session.add(existing)
+        existing.bvid = bvid
+        existing.cid = cid
+        existing.page = page
+        existing.language = language
+        existing.language_name = language_name
+        existing.start_time = start_time
+        existing.end_time = float(item.get("to", 0) or 0)
+        existing.content = content
 
 
-def import_video_folder(folder, cursor):
+def import_video_folder(folder, session):
     """导入单个视频目录下的弹幕、评论和字幕文件。"""
     bvid = extract_bvid(folder)
-
     for path in folder.glob("danmaku_*.csv"):
-        import_danmaku(path, bvid, cursor)
-
+        import_danmaku(path, bvid, session)
     for path in folder.glob("comments_*.csv"):
-        import_comments(path, bvid, cursor)
-
+        import_comments(path, bvid, session)
     for path in folder.glob("subtitle_*.json"):
-        import_subtitle(path, bvid, cursor)
+        import_subtitle(path, bvid, session)
 
 
 def import_all(output_dir):
     """遍历输出目录，导入所有视频的弹幕、评论和字幕。"""
-    connection = get_connection()
+    session = get_session()
     try:
-        with connection.cursor() as cursor:
-            video_root = output_dir / "video"
-            if not video_root.is_dir():
-                return
-
+        video_root = output_dir / "video"
+        if video_root.is_dir():
             for folder in video_root.iterdir():
                 if folder.is_dir():
-                    import_video_folder(folder, cursor)
-
-        connection.commit()
+                    import_video_folder(folder, session)
+        session.commit()
     finally:
-        connection.close()
+        session.close()
 
 
 def main():
@@ -244,4 +183,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
