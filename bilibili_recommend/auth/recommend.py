@@ -39,7 +39,7 @@ RECOMMEND_CONFIG_FILE = (
 
 
 def load_recommend_config():
-    """读取推荐阶段的分类、评论质量和标签一致度配置。"""
+    """读取推荐阶段的分类、评论质量和相似度配置。"""
     if not RECOMMEND_CONFIG_FILE.exists():
         return {}
     return yaml.safe_load(RECOMMEND_CONFIG_FILE.read_text(encoding="utf-8")) or {}
@@ -333,8 +333,6 @@ def load_videos(session):
             VideoScore.popularity,
             VideoScore.sentiment,
             VideoScore.comment_quality,
-            VideoScore.tag_consistency,
-            VideoScore.tag_consistency_level,
         )
         .join(UpInfo, UpInfo.mid == Video.mid, isouter=True)
         .join(VideoText, VideoText.bvid == Video.bvid, isouter=True)
@@ -348,7 +346,7 @@ def load_videos(session):
 
     videos = []
     for row in rows:
-        video, up_name, video_text, popularity, sentiment, comment_quality, tag_consistency, tag_level = row
+        video, up_name, video_text, popularity, sentiment, comment_quality = row
         videos.append(
             {
                 "bvid": video.bvid,
@@ -363,10 +361,6 @@ def load_videos(session):
                 "popularity": float(popularity or 0.0),
                 "sentiment": float(sentiment or 0.0),
                 "comment_quality": float(comment_quality or 0.0),
-                "tag_consistency": (
-                    float(tag_consistency) if tag_consistency is not None else None
-                ),
-                "tag_consistency_level": tag_level or "missing",
                 "duration_seconds": video.duration_seconds or 0,
                 "published_at": video.published_at,
                 "categories": category_map.get(video.bvid, []),
@@ -435,8 +429,6 @@ def list_videos(
                 "cover_url": item["cover_url"],
                 "view_count": item["view_count"],
                 "score": round(item["score"], 4),
-                "tag_consistency": item["tag_consistency"],
-                "tag_consistency_level": item["tag_consistency_level"],
             }
             for item in items
         ],
@@ -525,7 +517,6 @@ def recommend(
         ]
 
     similarities = compute_similarities(payload.query, videos, session)
-    tag_config = RECOMMEND_CONFIG.get("tag_consistency", {})
     scored_results = []
     for video, similarity in zip(videos, similarities):
         relevance_score = float(similarity)
@@ -536,15 +527,9 @@ def recommend(
             + w.sentiment * video["sentiment"]
             + w.comment_quality * video["comment_quality"]
         )
-        penalty = 1.0
-        if video.get("tag_consistency_level") == "high_risk":
-            penalty = float(tag_config.get("high_risk_penalty", 0.85))
-        elif video.get("tag_consistency_level") == "low":
-            penalty = float(tag_config.get("low_risk_penalty", 0.95))
-        adjusted_score = score * penalty
         scored_results.append(
             {
-                "adjusted_score": adjusted_score,
+                "adjusted_score": score,
                 "relevance_score": relevance_score,
                 "view_count": video.get("view_count", 0),
                 "published_at": video.get("published_at") or "",
@@ -556,9 +541,6 @@ def recommend(
                 "popularity": video["popularity"],
                 "sentiment": video["sentiment"],
                 "comment_quality": video["comment_quality"],
-                "tag_consistency": video["tag_consistency"],
-                "tag_consistency_level": video["tag_consistency_level"],
-                "penalty": penalty,
             }
         )
 
@@ -586,9 +568,6 @@ def recommend(
                 "popularity": round(item["popularity"], 4),
                 "sentiment": round(item["sentiment"], 4),
                 "comment_quality": round(item["comment_quality"], 4),
-                "tag_consistency": item["tag_consistency"],
-                "tag_consistency_level": item["tag_consistency_level"],
-                "penalty": item["penalty"],
             },
         }
         for item in scored_results[start:end]
@@ -712,10 +691,6 @@ def get_video_analysis(
         "popularity": float(row.popularity or 0.0),
         "sentiment": float(row.sentiment or 0.0),
         "comment_quality": float(row.comment_quality or 0.0),
-        "tag_consistency": (
-            float(row.tag_consistency) if row.tag_consistency is not None else None
-        ),
-        "tag_consistency_level": row.tag_consistency_level or "missing",
         "danmaku_count": row.danmaku_count,
         "comment_count": row.comment_count,
         "subtitle_count": row.subtitle_count,

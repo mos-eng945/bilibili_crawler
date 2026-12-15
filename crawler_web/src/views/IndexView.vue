@@ -11,7 +11,6 @@ const { sidebarResizing } = storeToRefs(layoutStore)
 // 缓存高频切换的数据与展示视图，返回时免去重复销毁重建与重复请求。
 const CACHED_VIEWS = [
   'OverviewView',
-  'HotSearchView',
   'VideoQueryView',
   'DataAnalysisView',
   'SearchHistoryView',

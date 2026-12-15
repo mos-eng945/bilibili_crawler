@@ -9,7 +9,6 @@ import {
   ANALYSIS_COLUMNS,
   ANALYSIS_FIELD_LABELS,
   ANALYSIS_KEYWORD_COLUMNS,
-  formatTagConsistencyLevel,
 } from '@/config/analysisFields'
 
 const route = useRoute()
@@ -32,9 +31,6 @@ const rows = computed(() => {
     }
     const label = ANALYSIS_FIELD_LABELS[key] || key
     let displayValue = value
-    if (key === 'tag_consistency_level') {
-      displayValue = formatTagConsistencyLevel(value)
-    }
     metricRows.push({
       key,
       field: label,

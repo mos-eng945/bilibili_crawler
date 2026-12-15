@@ -19,7 +19,7 @@ defineProps({
 
     <div class="placeholder__empty">
       <strong>暂无数据</strong>
-      <span>导入采集结果后显示内容。</span>
+      <span>当前没有可显示的数据。</span>
     </div>
   </section>
 </template>

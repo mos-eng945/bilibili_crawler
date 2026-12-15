@@ -62,12 +62,6 @@ const columns = computed(() => {
     if (selectedCategory.value === 'up' && column.key === 'up_name') {
       continue
     }
-    if (
-      selectedCategory.value === 'up' &&
-      (column.key === 'tag_consistency' || column.key === 'tag_consistency_level')
-    ) {
-      continue
-    }
     visibleColumns.push(column)
   }
 
@@ -141,7 +135,7 @@ onMounted(() => {
   }
 })
 
-// 页面被 KeepAlive 缓存后再次激活时，仅当外部修改了筛选条件（如热搜页跳转查推荐）才重新请求。
+// 页面被 KeepAlive 缓存后再次激活时，仅当外部修改了筛选条件才重新请求。
 onActivated(() => {
   const nextSignature = buildQuerySignature()
   if (nextSignature === lastQuerySignature) {

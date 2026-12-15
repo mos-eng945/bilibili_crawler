@@ -1,6 +1,5 @@
 import {
   BookOpen,
-  Flame,
   LayoutGrid,
   Search,
   Sparkles,
@@ -29,6 +28,5 @@ export const navigationItems = [
     icon: UserRound,
   },
   { label: '视频', to: '/video', icon: Video },
-  { label: '热搜榜单', to: '/hot-search', icon: Flame },
   { label: '搜索历史', to: '/history', icon: Search },
 ]

@@ -4,14 +4,6 @@ export async function getCategories(options = {}) {
   return requestApi('/api/categories', { signal: options.signal })
 }
 
-export async function getHotSearch(params = {}, options = {}) {
-  const query = buildQuery({
-    limit: params.limit,
-  })
-
-  return requestApi(`/api/hot-search${query}`, { signal: options.signal })
-}
-
 // filters 使用后端字段名：category_id、page、page_size、sort_by。
 export async function getVideos(filters = {}, options = {}) {
   const query = buildQuery({

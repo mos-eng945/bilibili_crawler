@@ -173,8 +173,6 @@ class VideoScore(SQLModel, table=True):
     popularity: float | None = Field(default=None)
     sentiment: float | None = Field(default=None)
     comment_quality: float | None = Field(default=None)
-    tag_consistency: float | None = Field(default=None)
-    tag_consistency_level: str = Field(default="", max_length=16)
     danmaku_count: int = Field(default=0)
     comment_count: int = Field(default=0)
     subtitle_count: int = Field(default=0)

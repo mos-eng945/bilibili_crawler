@@ -7,7 +7,6 @@ import { pinia, useAuthStore } from '@/stores'
 // 路由组件按需懒加载，减小首屏 JS 体积；同时复用加载函数供导航预取。
 const loadIndexView = () => import('@/views/IndexView.vue')
 const loadOverviewView = () => import('@/views/OverviewView.vue')
-const loadHotSearchView = () => import('@/views/HotSearchView.vue')
 const loadVideoQueryView = () => import('@/views/VideoQueryView.vue')
 const loadProjectIntroView = () => import('@/views/ProjectIntroView.vue')
 const loadDataAnalysisView = () => import('@/views/DataAnalysisView.vue')
@@ -15,8 +14,6 @@ const loadSearchHistoryView = () => import('@/views/SearchHistoryView.vue')
 const loadReportsView = () => import('@/views/ReportsView.vue')
 const loadSettingsView = () => import('@/views/SettingsView.vue')
 const loadUserView = () => import('@/views/UserView.vue')
-const loadImportView = () => import('@/views/ImportView.vue')
-const loadExportView = () => import('@/views/ExportView.vue')
 const loadLoginPageView = () => import('@/views/LoginPageView.vue')
 const loadRegisterView = () => import('@/views/RegisterView.vue')
 
@@ -24,7 +21,6 @@ const prefetchedPaths = new Set()
 
 const ROUTE_LOADERS = new Map([
   ['/overview', loadOverviewView],
-  ['/hot-search', loadHotSearchView],
   ['/video', loadVideoQueryView],
   ['/project', loadProjectIntroView],
   ['/analysis', loadDataAnalysisView],
@@ -32,8 +28,6 @@ const ROUTE_LOADERS = new Map([
   ['/reports', loadReportsView],
   ['/settings', loadSettingsView],
   ['/user', loadUserView],
-  ['/import', loadImportView],
-  ['/export', loadExportView],
 ])
 
 // 鼠标悬停或键盘聚焦导航项时预取对应路由模块，降低点击后的切换等待时间。
@@ -72,7 +66,6 @@ const router = createRouter({
       children: [
         { path: '', redirect: '/overview' },
         { path: 'overview', name: 'overview', component: loadOverviewView },
-        { path: 'hot-search', name: 'hot-search', component: loadHotSearchView },
         { path: 'video', name: 'video-query', component: loadVideoQueryView },
         { path: 'project', name: 'project', component: loadProjectIntroView },
         { path: 'analysis', name: 'analysis', component: loadDataAnalysisView },
@@ -80,8 +73,6 @@ const router = createRouter({
         { path: 'reports', name: 'reports', component: loadReportsView },
         { path: 'settings', name: 'settings', component: loadSettingsView },
         { path: 'user', name: 'user', component: loadUserView },
-        { path: 'import', name: 'import-data', component: loadImportView },
-        { path: 'export', name: 'export-data', component: loadExportView },
       ],
     },
     {

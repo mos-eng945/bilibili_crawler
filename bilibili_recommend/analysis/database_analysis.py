@@ -20,9 +20,6 @@ from session import create_tables, get_session  # noqa: E402
 CATEGORIES_FILE = (
     Path(__file__).resolve().parents[1] / "config" / "categories.yaml"
 )
-RECOMMEND_CONFIG_FILE = (
-    Path(__file__).resolve().parents[1] / "config" / "recommend.yaml"
-)
 
 
 STOPWORDS = {
@@ -58,13 +55,6 @@ def load_category_keywords():
 
 
 CATEGORY_KEYWORDS = load_category_keywords()
-
-
-def load_recommend_config():
-    """读取推荐阶段的标签一致度配置。"""
-    if not RECOMMEND_CONFIG_FILE.exists():
-        return {}
-    return yaml.safe_load(RECOMMEND_CONFIG_FILE.read_text(encoding="utf-8")) or {}
 
 
 def extract_text_keywords(text, top_k=20):
@@ -211,36 +201,9 @@ def analyze_subtitles(bvid, session):
     return ",".join(keywords[:20]), len(selected_rows), category_hint
 
 
-def analyze_tag_consistency(tags, content_text, config):
-    """计算标签文本与评论/字幕关键词的 TF-IDF 余弦相似度。"""
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
-
-    tag_text = " ".join(tag for tag in tags if tag)
-    content_text = " ".join((content_text or "").replace(",", " ").split())
-    if not tag_text or not content_text:
-        return None, ""
-    vectorizer = TfidfVectorizer(analyzer="word", token_pattern=r"(?u)\S+")
-    matrix = vectorizer.fit_transform([tag_text, content_text])
-    similarity = float(cosine_similarity(matrix[0:1], matrix[1:])[0][0])
-
-    normal_threshold = float(config.get("normal_threshold", 0.25))
-    low_threshold = float(config.get("low_threshold", 0.15))
-    if similarity >= normal_threshold:
-        level = "normal"
-    elif similarity >= low_threshold:
-        level = "low"
-    else:
-        level = "high_risk"
-    return round(similarity, 5), level
-
-
 def main():
     """重建 video_scores 表，并为所有视频计算评分和分析结果。"""
     create_tables()
-    recommend_config = load_recommend_config()
-    tag_config = recommend_config.get("tag_consistency", {})
-
     session = get_session()
     try:
         videos = session.exec(select(Video)).all()
@@ -262,15 +225,6 @@ def main():
             keywords, subtitle_count, category_hint = analyze_subtitles(
                 bvid, session
             )
-            content_text = " ".join(
-                part
-                for part in [comment_keywords or "", keywords or ""]
-                if part
-            )
-            tag_consistency, tag_level = analyze_tag_consistency(
-                tags, content_text, tag_config
-            )
-
             score = session.get(VideoScore, bvid)
             if not score:
                 score = VideoScore()
@@ -279,8 +233,6 @@ def main():
             score.popularity = round(popularity, 5)
             score.sentiment = sentiment
             score.comment_quality = comment_score
-            score.tag_consistency = tag_consistency
-            score.tag_consistency_level = tag_level
             score.danmaku_count = danmaku_count
             score.comment_count = comment_count
             score.subtitle_count = subtitle_count

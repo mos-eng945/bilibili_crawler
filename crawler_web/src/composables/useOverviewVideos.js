@@ -1,6 +1,5 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { getUpVideos, getVideos, recommendVideos } from '@/api'
-import { formatTagConsistencyLevel } from '@/config/analysisFields'
 import { useAuthStore } from '@/stores'
 
 const PAGE_SIZE = 20
@@ -18,10 +17,7 @@ async function fetchVideosByFilters(filters, signal, authToken) {
     const videoList = []
     if (Array.isArray(result.videos)) {
       for (const item of result.videos) {
-        videoList.push({
-          ...item,
-          tag_consistency_level: formatTagConsistencyLevel(item.tag_consistency_level),
-        })
+        videoList.push({ ...item })
       }
     }
 
@@ -40,10 +36,7 @@ async function fetchVideosByFilters(filters, signal, authToken) {
     const videoList = []
     if (Array.isArray(result.videos)) {
       for (const item of result.videos) {
-        videoList.push({
-          ...item,
-          tag_consistency_level: formatTagConsistencyLevel(item.tag_consistency_level),
-        })
+        videoList.push({ ...item })
       }
     }
 
@@ -97,26 +90,7 @@ async function fetchVideosByFilters(filters, signal, authToken) {
     const recommendationList = []
     if (Array.isArray(result.recommendations)) {
       for (const item of result.recommendations) {
-        const detail = item.detail || {}
-        let tagConsistency = null
-        if (detail.tag_consistency !== undefined) {
-          tagConsistency = detail.tag_consistency
-        } else if (item.tag_consistency !== undefined) {
-          tagConsistency = item.tag_consistency
-        }
-
-        let rawLevel = ''
-        if (detail.tag_consistency_level) {
-          rawLevel = detail.tag_consistency_level
-        } else if (item.tag_consistency_level) {
-          rawLevel = item.tag_consistency_level
-        }
-
-        recommendationList.push({
-          ...item,
-          tag_consistency: tagConsistency,
-          tag_consistency_level: formatTagConsistencyLevel(rawLevel),
-        })
+        recommendationList.push({ ...item })
       }
     }
 
@@ -218,7 +192,7 @@ export function useOverviewVideos() {
   }
 
   async function searchVideos(filters, emptyTextMessage) {
-    if (loading.value || filters.type === 'hot') {
+    if (loading.value) {
       return
     }
 

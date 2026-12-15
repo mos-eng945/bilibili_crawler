@@ -85,7 +85,6 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['getSearchHistory', [token], 'GET', '/api/user/search_history', token],
     ['clearSearchHistory', [token], 'DELETE', '/api/user/search_history', token],
     ['getCategories', [], 'GET', '/api/categories'],
-    ['getHotSearch', [], 'GET', '/api/hot-search'],
     ['getVideos', [], 'GET', '/api/videos'],
     ['getUpVideos', ['123456'], 'GET', '/api/up/123456/videos'],
     ['recommendVideos', [recommendation], 'POST', '/api/recommend', '', recommendation],

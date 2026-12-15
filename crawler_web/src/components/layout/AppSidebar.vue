@@ -2,7 +2,6 @@
 import { onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import SidebarActions from '@/components/layout/SidebarActions.vue'
 import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
 import {
   ICON_MIN_WIDTH,
@@ -109,8 +108,6 @@ onBeforeUnmount(() => {
     :style="{ '--sidebar-width': sidebarWidth + 'px' }"
   >
     <SidebarNavigation :icon-only="sidebarIconOnly" />
-    <SidebarActions :icon-only="sidebarIconOnly" />
-
     <div
       class="sidebar-resizer"
       role="separator"

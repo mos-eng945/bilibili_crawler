@@ -1,5 +1,5 @@
 <script setup>
-import { Flame, FolderOpen, MessageCircle, MessageSquare, Users, Video } from '@lucide/vue'
+import { FolderOpen, MessageCircle, MessageSquare, Users, Video } from '@lucide/vue'
 
 const scopes = [
   {
@@ -26,11 +26,6 @@ const scopes = [
     title: ' UP 主',
     description: 'UP 主基本信息、公开视频、',
     icon: Users,
-  },
-  {
-    title: '视频搜索与热搜榜单',
-    description: '关键词搜索结果,分区、标签与互动数据。热搜排名、展示词、关键词热度，以及各热搜词的关联视频。',
-    icon: Flame,
   },
 ]
 
@@ -60,7 +55,7 @@ const analysisViews = [
         <p class="eyebrow">项目介绍</p>
         <h1>对bilibili可视的数据，<br />进行采集并分析。</h1>
         <p class="intro__lead">
-          面向 Bilibili 视频、一级评论、字幕、弹幕、搜索与热搜数据，提供统一的查看、筛选与对比入口。
+          面向 Bilibili 视频、一级评论、字幕、弹幕和搜索数据，提供统一的查看、筛选与对比入口。
           只对公开的数据进行采集和分析,不爬取任何私有数据。
         </p>
       </div>
@@ -81,7 +76,7 @@ const analysisViews = [
           </div>
           <div>
             <dt>文件状态</dt>
-            <dd>等待导入</dd>
+            <dd>暂无数据</dd>
           </div>
         </dl>
       </aside>
@@ -124,7 +119,7 @@ const analysisViews = [
     <section class="project-note">
       <div>
         <span class="project-note__title">数据来源</span>
-        <p>视频 · 一级评论 · 软字幕／AI 字幕 · 弹幕 · 视频搜索 · UP 主视频 · 热搜榜单</p>
+        <p>视频 · 一级评论 · 软字幕／AI 字幕 · 弹幕 · 视频搜索 · UP 主视频</p>
       </div>
       <div>
         <span class="project-note__title">处理方式</span>
