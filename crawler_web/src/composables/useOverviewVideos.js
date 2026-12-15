@@ -199,11 +199,21 @@ async function fetchVideosByFilters(filters, signal, authToken, currentUsername)
       }
     }
 
-    // 推荐接口没有总数，当前页满一页时才允许继续翻页。
+    let total = null
+    if (typeof result.total === 'number' && Number.isFinite(result.total)) {
+      total = result.total
+    }
+    let hasMore = recommendationList.length === PAGE_SIZE
+    if (typeof result.has_more === 'boolean') {
+      hasMore = result.has_more
+    } else if (total !== null) {
+      hasMore = filters.page * PAGE_SIZE < total
+    }
+
     return {
       items: recommendationList,
-      total: null,
-      hasMore: recommendationList.length === PAGE_SIZE,
+      total,
+      hasMore,
       upName: '',
       upInfo: null,
       categoryName: matchedName,
@@ -424,6 +434,7 @@ export function useOverviewVideos() {
     recommendedCategory,
     recommendedCandidates,
     page,
+    appliedFilters,
     loading,
     loadingMore,
     error,

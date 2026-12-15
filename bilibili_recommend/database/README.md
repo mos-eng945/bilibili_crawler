@@ -1,5 +1,9 @@
 # Database Import
 
+后端正常运行时使用 `auth/video_pipeline.py` 的单视频导入和分析流程，爬取一个
+视频后只处理该 BV 号。下面的 `import_all.py` 和 `run_pipeline.py` 仅保留为
+历史数据维护脚本，不再由 `start.py` 自动执行。
+
 Import crawler output into MySQL.
 
 ## Setup

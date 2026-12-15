@@ -13,7 +13,7 @@ from sqlmodel import select
 DATABASE_DIR = Path(__file__).resolve().parents[1] / "database"
 sys.path.insert(0, str(DATABASE_DIR))
 
-from models import Comment, Danmaku, Subtitle, Video, VideoScore, VideoTag  # noqa: E402
+from models import Comment, Danmaku, Subtitle, Video, VideoScore  # noqa: E402
 from session import create_tables, get_session  # noqa: E402
 
 
@@ -201,44 +201,51 @@ def analyze_subtitles(bvid, session):
     return ",".join(keywords[:20]), len(selected_rows), category_hint
 
 
+def analyze_video(video, session):
+    """计算单个视频的分析结果并写入当前事务，不在这里提交。"""
+    bvid = video.bvid
+    popularity = normalize_popularity(
+        video.view_count,
+        video.like_count,
+        video.favorite_count,
+        video.danmaku_count,
+    )
+    sentiment, danmaku_count = analyze_danmaku(bvid, session)
+    comment_score, comment_count, _ = analyze_comments(bvid, session)
+    keywords, subtitle_count, category_hint = analyze_subtitles(bvid, session)
+
+    score = session.get(VideoScore, bvid)
+    if not score:
+        score = VideoScore()
+        session.add(score)
+    score.bvid = bvid
+    score.popularity = round(popularity, 5)
+    score.sentiment = sentiment
+    score.comment_quality = comment_score
+    score.danmaku_count = danmaku_count
+    score.comment_count = comment_count
+    score.subtitle_count = subtitle_count
+    score.keywords = keywords
+    score.category_hint = category_hint
+    return score
+
+
+def analyze_bvid(bvid, session):
+    """按 BV 号分析一个已入库视频，返回 VideoScore。"""
+    video = session.get(Video, bvid)
+    if not video:
+        return None
+    return analyze_video(video, session)
+
+
 def main():
-    """重建 video_scores 表，并为所有视频计算评分和分析结果。"""
+    """兼容手动脚本入口：逐个视频重建 video_scores。"""
     create_tables()
     session = get_session()
     try:
         videos = session.exec(select(Video)).all()
         for index, video in enumerate(videos, start=1):
-            bvid = video.bvid
-            tags = session.exec(
-                select(VideoTag.tag).where(VideoTag.bvid == bvid)
-            ).all()
-            popularity = normalize_popularity(
-                video.view_count,
-                video.like_count,
-                video.favorite_count,
-                video.danmaku_count,
-            )
-            sentiment, danmaku_count = analyze_danmaku(bvid, session)
-            comment_score, comment_count, comment_keywords = analyze_comments(
-                bvid, session
-            )
-            keywords, subtitle_count, category_hint = analyze_subtitles(
-                bvid, session
-            )
-            score = session.get(VideoScore, bvid)
-            if not score:
-                score = VideoScore()
-                session.add(score)
-            score.bvid = bvid
-            score.popularity = round(popularity, 5)
-            score.sentiment = sentiment
-            score.comment_quality = comment_score
-            score.danmaku_count = danmaku_count
-            score.comment_count = comment_count
-            score.subtitle_count = subtitle_count
-            score.keywords = keywords
-            score.category_hint = category_hint
-
+            analyze_video(video, session)
             if index % 10 == 0 or index == len(videos):
                 print(f"已处理 {index}/{len(videos)} 个视频")
         session.commit()

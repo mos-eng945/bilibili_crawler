@@ -19,7 +19,7 @@ def to_int(value):
 
 
 def parse_datetime(value):
-    """把字符串解析成 `YYYY-MM-DD HH:MM:SS`，失败时返回 None。"""
+    """把字符串解析成无时区的 datetime，失败时返回 None。"""
     if not value:
         return None
     text = str(value).strip()
@@ -32,19 +32,7 @@ def parse_datetime(value):
             parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
         except ValueError:
             return None
-    return parsed.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def hms_to_seconds(value):
-    """把 `HH:MM:SS` 文本转换成秒数。"""
-    parts = str(value or "").split(":")
-    if len(parts) != 3:
-        return 0
-    try:
-        hours, minutes, seconds = map(int, parts)
-    except ValueError:
-        return 0
-    return hours * 3600 + minutes * 60 + seconds
+    return parsed.replace(tzinfo=None)
 
 
 def extract_bvid(folder):
@@ -64,14 +52,16 @@ def import_danmaku(path, bvid, session):
             if not danmaku_id:
                 continue
             time_text = row.get("出现时间") or row.get("time_text") or ""
+            cid_value = to_int(row.get("分P CID") or row.get("cid"))
             item = session.get(Danmaku, danmaku_id)
             if not item:
                 item = Danmaku()
                 session.add(item)
             item.id = danmaku_id
             item.bvid = bvid
+            if cid_value:
+                item.cid = cid_value
             item.time_text = time_text
-            item.time_seconds = hms_to_seconds(time_text)
             item.weight = to_int(row.get("权重") or row.get("weight"))
             item.content = row.get("内容") or row.get("content") or ""
             item.hash = row.get("哈希") or row.get("hash") or ""

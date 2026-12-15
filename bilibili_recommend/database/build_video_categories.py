@@ -56,8 +56,54 @@ def match_categories(text, partition_name, categories):
     return matches[:3]
 
 
+def assign_video_categories(video, categories, session):
+    """为单个视频重建学习方向分类记录，不提交事务。"""
+    tags = session.exec(
+        select(VideoTag.tag).where(VideoTag.bvid == video.bvid)
+    ).all()
+    score = session.get(VideoScore, video.bvid)
+    keywords = score.keywords if score else ""
+    text = build_video_text(video, tags, keywords)
+    matches = match_categories(text, video.partition_name, categories)
+    is_fallback = not matches
+    if is_fallback:
+        matches = [("other", 0)]
+
+    old_rows = session.exec(
+        select(VideoCategory).where(VideoCategory.bvid == video.bvid)
+    ).all()
+    for old_row in old_rows:
+        session.delete(old_row)
+    session.flush()
+
+    for category_id, score_value in matches:
+        existing = session.exec(
+            select(VideoCategory).where(
+                VideoCategory.bvid == video.bvid,
+                VideoCategory.category_id == category_id,
+            )
+        ).first()
+        if not existing:
+            existing = VideoCategory()
+            session.add(existing)
+        existing.bvid = video.bvid
+        existing.category_id = category_id
+        existing.score = score_value
+    return is_fallback
+
+
+def build_bvid(bvid, session, categories=None):
+    """按 BV 号为单个视频分配学习方向，返回是否归入其他学习。"""
+    if categories is None:
+        categories = load_categories()
+    video = session.get(Video, bvid)
+    if not video:
+        return None
+    return assign_video_categories(video, categories, session)
+
+
 def main():
-    """重建 `video_categories` 表，并为所有视频分配学习方向。"""
+    """兼容手动脚本入口：逐个视频重建 `video_categories`。"""
     categories = load_categories()
     session = get_session()
     try:
@@ -65,36 +111,8 @@ def main():
         assigned = 0
         fallback = 0
         for video in videos:
-            tags = session.exec(
-                select(VideoTag.tag).where(VideoTag.bvid == video.bvid)
-            ).all()
-            score = session.get(VideoScore, video.bvid)
-            keywords = score.keywords if score else ""
-            text = build_video_text(video, tags, keywords)
-            matches = match_categories(text, video.partition_name, categories)
-            if not matches:
-                matches = [("other", 0)]
+            if assign_video_categories(video, categories, session):
                 fallback += 1
-
-            old_rows = session.exec(
-                select(VideoCategory).where(VideoCategory.bvid == video.bvid)
-            ).all()
-            for old_row in old_rows:
-                session.delete(old_row)
-
-            for category_id, score_value in matches:
-                existing = session.exec(
-                    select(VideoCategory).where(
-                        VideoCategory.bvid == video.bvid,
-                        VideoCategory.category_id == category_id,
-                    )
-                ).first()
-                if not existing:
-                    existing = VideoCategory()
-                    session.add(existing)
-                existing.bvid = video.bvid
-                existing.category_id = category_id
-                existing.score = score_value
             assigned += 1
         session.commit()
     finally:

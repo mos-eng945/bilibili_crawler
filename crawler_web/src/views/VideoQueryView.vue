@@ -10,10 +10,15 @@ import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
 import { useVideoQuery } from '@/composables/useVideoQuery'
 import { useAuthStore, useOverviewStore } from '@/stores'
 import { recordLocalSearchAction } from '@/utils/searchHistoryTime'
+import { formatDuration } from '@/utils/timeFormat'
 
 const selectedType = ref('info')
 const searchQuery = ref('')
 const activeBvid = ref('')
+const subtitleLanguageFilter = ref('')
+const subtitleCidFilter = ref('')
+const danmakuCidFilter = ref('')
+const danmakuSortBy = ref('time')
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -45,12 +50,15 @@ const {
   error,
   queried,
   hasMore,
+  availableCids,
   reset,
   queryVideo,
   loadMore,
 } = useVideoQuery()
 
 const isVideoInfo = computed(() => selectedType.value === 'info')
+const isSubtitles = computed(() => selectedType.value === 'subtitles')
+const isDanmaku = computed(() => selectedType.value === 'danmaku')
 
 const typeLabel = computed(() => {
   for (const item of VIDEO_TYPES) {
@@ -84,9 +92,90 @@ const columns = computed(() => {
   return buildResourceColumns(records.value, fieldLabels)
 })
 
+const subtitleLanguageOptions = computed(() => {
+  const options = new Map()
+  for (const record of records.value) {
+    const language = String(record.language || '')
+    if (!language || options.has(language)) {
+      continue
+    }
+    const languageName = String(record.language_name || '').trim()
+    let label = languageName || language
+    if (languageName && languageName !== language) {
+      label = `${languageName}（${language}）`
+    }
+    options.set(language, label)
+  }
+  return [...options.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN'))
+})
+
+const subtitleCidOptions = computed(() => {
+  const options = new Map()
+  for (const record of records.value) {
+    if (record.cid === null || record.cid === undefined || record.cid === '') {
+      continue
+    }
+    const cid = String(record.cid)
+    if (options.has(cid)) {
+      continue
+    }
+    let label = `CID ${cid}`
+    if (record.page !== null && record.page !== undefined && record.page !== '') {
+      label = `P${record.page} · CID ${cid}`
+    }
+    options.set(cid, label)
+  }
+  return [...options.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((left, right) => Number(left.value) - Number(right.value))
+})
+
+const hasSubtitleFilter = computed(() => {
+  return Boolean(subtitleLanguageFilter.value || subtitleCidFilter.value)
+})
+
+const danmakuCidOptions = computed(() => {
+  return availableCids.value.map((cid) => {
+    const value = String(cid)
+    return {
+      value,
+      label: Number(cid) > 0 ? `CID ${value}` : 'CID 未知',
+    }
+  })
+})
+
 const rows = computed(() => {
   if (!isVideoInfo.value) {
     return records.value
+      .filter((record) => {
+        if (!isSubtitles.value) {
+          return true
+        }
+        if (
+          subtitleLanguageFilter.value
+          && String(record.language || '') !== subtitleLanguageFilter.value
+        ) {
+          return false
+        }
+        if (
+          subtitleCidFilter.value
+          && String(record.cid ?? '') !== subtitleCidFilter.value
+        ) {
+          return false
+        }
+        return true
+      })
+      .map((record) => {
+        const formatted = { ...record }
+        for (const field of ['start_time', 'end_time']) {
+          if (field in formatted) {
+            formatted[field] = formatDuration(formatted[field])
+          }
+        }
+        return formatted
+      })
   }
 
   if (!video.value) {
@@ -100,7 +189,7 @@ const rows = computed(() => {
     fieldRows.push({
       key,
       field: label,
-      value,
+      value: key === 'duration_seconds' ? formatDuration(value) : value,
     })
   }
 
@@ -164,6 +253,26 @@ function formatInfoValue(value) {
   return String(value)
 }
 
+function resetSubtitleFilters() {
+  subtitleLanguageFilter.value = ''
+  subtitleCidFilter.value = ''
+}
+
+function resetDanmakuFilters() {
+  danmakuCidFilter.value = ''
+  danmakuSortBy.value = 'time'
+}
+
+function buildQueryOptions(type) {
+  if (type === 'danmaku') {
+    return {
+      cid: danmakuCidFilter.value || undefined,
+      sortBy: danmakuSortBy.value,
+    }
+  }
+  return {}
+}
+
 function getCurrentUsername() {
   if (authStore.currentUser && authStore.currentUser.username) {
     return authStore.currentUser.username
@@ -174,16 +283,34 @@ function getCurrentUsername() {
 function searchVideo() {
   const trimmedBvid = searchQuery.value.trim()
   if (trimmedBvid) {
+    if (trimmedBvid !== activeBvid.value) {
+      resetDanmakuFilters()
+    }
     activeBvid.value = trimmedBvid
     recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     if (route.query.bvid !== trimmedBvid) {
       router.replace({ path: '/video', query: { bvid: trimmedBvid } })
     }
   }
-  return queryVideo(searchQuery.value, selectedType.value)
+  return queryVideo(
+    searchQuery.value,
+    selectedType.value,
+    buildQueryOptions(selectedType.value),
+  )
 }
 
 let skipNextTypeWatch = false
+
+function reloadDanmaku() {
+  if (activeBvid.value) {
+    return queryVideo(
+      activeBvid.value,
+      'danmaku',
+      buildQueryOptions('danmaku'),
+    )
+  }
+  return Promise.resolve()
+}
 
 function resetToVideoInfoTab() {
   if (selectedType.value !== 'info') {
@@ -194,6 +321,8 @@ function resetToVideoInfoTab() {
 
 // 切换数据类型时清空上一次的查询结果和游标；若已查询过 BV 号，自动同步拉取新类型数据。
 watch(selectedType, () => {
+  resetSubtitleFilters()
+  resetDanmakuFilters()
   if (skipNextTypeWatch) {
     skipNextTypeWatch = false
     return
@@ -204,7 +333,11 @@ watch(selectedType, () => {
   if (targetBvid && activeBvid.value) {
     searchQuery.value = targetBvid
     activeBvid.value = targetBvid
-    queryVideo(targetBvid, selectedType.value)
+    queryVideo(
+      targetBvid,
+      selectedType.value,
+      buildQueryOptions(selectedType.value),
+    )
   }
 })
 
@@ -230,6 +363,8 @@ watch(() => route.query.bvid, (bvid) => {
 
   resetToVideoInfoTab()
   reset()
+  resetSubtitleFilters()
+  resetDanmakuFilters()
   activeBvid.value = ''
   if (trimmedBvid) {
     searchQuery.value = trimmedBvid
@@ -256,6 +391,8 @@ onActivated(() => {
   if (trimmedBvid && (trimmedBvid !== activeBvid.value || selectedType.value !== 'info')) {
     resetToVideoInfoTab()
     reset()
+    resetSubtitleFilters()
+    resetDanmakuFilters()
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
     recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
@@ -304,6 +441,70 @@ onActivated(() => {
       </form>
     </div>
 
+    <div
+      v-if="isSubtitles && records.length > 0"
+      class="overview-toolbar query-controls"
+      aria-label="字幕分类筛选"
+    >
+      <label for="subtitle-language">语言</label>
+      <select id="subtitle-language" v-model="subtitleLanguageFilter">
+        <option value="">全部语言</option>
+        <option
+          v-for="option in subtitleLanguageOptions"
+          :key="option.value"
+          :value="option.value"
+        >
+          {{ option.label }}
+        </option>
+      </select>
+
+      <label for="subtitle-cid">分 P CID</label>
+      <select id="subtitle-cid" v-model="subtitleCidFilter">
+        <option value="">全部分 P CID</option>
+        <option
+          v-for="option in subtitleCidOptions"
+          :key="option.value"
+          :value="option.value"
+        >
+          {{ option.label }}
+        </option>
+      </select>
+    </div>
+
+    <div
+      v-if="isDanmaku && queried && availableCids.length > 0"
+      class="overview-toolbar query-controls"
+      aria-label="弹幕分类和排序"
+    >
+      <label for="danmaku-cid">分 P CID</label>
+      <select
+        id="danmaku-cid"
+        v-model="danmakuCidFilter"
+        :disabled="loading"
+        @change="reloadDanmaku"
+      >
+        <option value="">全部分 P CID</option>
+        <option
+          v-for="option in danmakuCidOptions"
+          :key="option.value"
+          :value="option.value"
+        >
+          {{ option.label }}
+        </option>
+      </select>
+
+      <label for="danmaku-sort">排序</label>
+      <select
+        id="danmaku-sort"
+        v-model="danmakuSortBy"
+        :disabled="loading"
+        @change="reloadDanmaku"
+      >
+        <option value="time">按时间（默认）</option>
+        <option value="weight">按权重（高到低）</option>
+      </select>
+    </div>
+
     <p v-if="error" class="query-error" role="alert">{{ error }}</p>
     <DataTable
       :columns="columns"
@@ -328,7 +529,12 @@ onActivated(() => {
       </template>
     </DataTable>
     <footer v-if="queried && !isVideoInfo" class="result-footer">
-      <span role="status">已加载 {{ records.length }} 条</span>
+      <span role="status">
+        <template v-if="isSubtitles && hasSubtitleFilter">
+          当前筛选 {{ rows.length }} / 已加载 {{ records.length }} 条
+        </template>
+        <template v-else>已加载 {{ records.length }} 条</template>
+      </span>
     </footer>
   </section>
 </template>

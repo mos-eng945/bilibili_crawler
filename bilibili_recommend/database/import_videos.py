@@ -39,7 +39,7 @@ def to_int(value):
 
 
 def parse_datetime(value):
-    """把字符串解析成 `YYYY-MM-DD HH:MM:SS`，失败时返回 None。"""
+    """把字符串解析成无时区的 datetime，失败时返回 None。"""
     if not value:
         return None
     text = str(value).strip()
@@ -52,7 +52,7 @@ def parse_datetime(value):
             parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
         except ValueError:
             return None
-    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+    return parsed.replace(tzinfo=None)
 
 
 def split_tags(value):

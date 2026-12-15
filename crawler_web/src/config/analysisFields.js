@@ -8,14 +8,11 @@ export const ANALYSIS_FIELD_LABELS = {
   comment_count: '评论数',
   subtitle_count: '字幕分段数',
   category_hint: '分类提示',
+  relevance_score: '匹配度',
+  comprehensive_score: '综合评分',
 }
 
 export const ANALYSIS_COLUMNS = [
   { key: 'field', label: '指标', width: '160px' },
   { key: 'value', label: '内容' },
-]
-
-export const ANALYSIS_KEYWORD_COLUMNS = [
-  { key: 'word', label: '关键词' },
-  { key: 'weight', label: '权重' },
 ]

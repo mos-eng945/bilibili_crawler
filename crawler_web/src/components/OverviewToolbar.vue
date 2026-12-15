@@ -61,7 +61,7 @@ function handleFilterChange() {
         :disabled="loading"
         @change="handleFilterChange"
       >
-        <option v-if="selectedCategory === 'search'" value="relevance">相关度</option>
+        <option v-if="selectedCategory === 'search'" value="relevance">B 站相关度</option>
         <option value="score">{{ scoreSortLabel }}</option>
         <option value="view">播放量</option>
         <option value="time">发布时间</option>

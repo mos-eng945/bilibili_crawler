@@ -93,6 +93,8 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['getVideoDanmaku', ['BV-demo'], 'GET', '/api/videos/BV-demo/danmaku?cursor=0&limit=50'],
     ['getVideoSubtitles', ['BV-demo'], 'GET', '/api/videos/BV-demo/subtitles'],
     ['getVideoAnalysis', ['BV-demo'], 'GET', '/api/videos/BV-demo/analysis'],
+    ['getVideoFull', ['BV-demo', { query: 'Python' }], 'GET', '/api/videos/BV-demo/full?query=Python'],
+    ['stopVideoAnalysis', ['BV-demo'], 'POST', '/api/videos/BV-demo/analysis/stop'],
   ]
 
   // 新增导出函数后必须补充对应的契约检查。
@@ -162,8 +164,28 @@ test('缺少凭证或必要路径参数时不发送请求', async () => {
   await assert.rejects(api.getSearchHistory(''), /请先登录/)
   await assert.rejects(api.clearSearchHistory(''), /请先登录/)
   await assert.rejects(api.getVideoAnalysis(' '), /请输入视频 BV 号/)
+  await assert.rejects(api.getVideoFull(' '), /请输入视频 BV 号/)
+  await assert.rejects(api.stopVideoAnalysis(' '), /请输入视频 BV 号/)
   await assert.rejects(api.getUpVideos('123/path'), /有效的 UP 主 MID/)
   await assert.rejects(api.getUpVideos(Number.MAX_SAFE_INTEGER + 1), /大整数请使用字符串/)
+})
+
+test('弹幕查询支持按分 P CID 和排序方式传递参数', async () => {
+  let requestUrl = ''
+  globalThis.fetch = async (url) => {
+    requestUrl = new URL(url, 'http://localhost')
+    return jsonResponse({ items: [], next_cursor: null, cids: [] })
+  }
+
+  await api.getVideoDanmaku('BV-demo', {
+    cursor: 20,
+    cid: 123456,
+    sortBy: 'weight',
+  })
+
+  assert.equal(requestUrl.searchParams.get('cursor'), '20')
+  assert.equal(requestUrl.searchParams.get('cid'), '123456')
+  assert.equal(requestUrl.searchParams.get('sort_by'), 'weight')
 })
 
 test('当前凭证返回 401 时退出，旧凭证或登录失败不影响新会话', async () => {

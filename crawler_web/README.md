@@ -99,16 +99,22 @@ npm test
 ## 已接入的界面
 
 - 数据概览 `/overview`：“全部”加载真实视频列表，支持学习方向、排序和分页；
-  “推荐”按学习关键词调用推荐接口，并记录登录用户的搜索历史；“UP 主”按 MID 查询
-  已收录视频。推荐响应未返回总数，页面只显示页码，不估算总数。
+  “推荐”按学习关键词调用后端推荐接口，由后端实时查询 B 站关键词搜索并计算综合
+  评分，每次滚动加载 20 条，并记录登录用户的搜索历史；“UP 主”按 MID 查询
+  已收录视频。推荐响应返回 B 站搜索总数和是否还有下一页，页面按已加载数量展示。
+  推荐结果的筛选、排序和分页由后端数据库统一完成，前端只按后端返回顺序追加，
+  不在前端重新排序。
   筛选工具栏、分页栏和列表查询状态分别拆分为 `OverviewToolbar.vue`、`PaginationBar.vue`
   和 `src/composables/useOverviewVideos.js`。
 - 列表操作中的“详情”和“分析”会携带 BV 号跳转，目标页自动查询。
 - 个人中心 `/user`：查看账号与注册时间、修改头像 URL。资料封装为
   `ProfilePanel`。
 - 搜索历史 `/history`：查看后端返回的最近 100 条记录，清空前在页面内确认。
-- 数据分析 `/analysis`：按 BV 号显示后端已收录的评分、计数、分类提示与关键词，
+- 数据分析 `/analysis`：按 BV 号显示后端已收录的评分、计数与分类提示，
   没有分析结果时显示接口错误，不生成模拟分析；指标列名定义位于 `src/config/analysisFields.js`。
+  从任何视频列表点击“分析”时都会调用 `GET /api/videos/{bvid}/full`，展示总接口
+  `analysis` 中的分析指标、匹配度和综合评分；从推荐结果进入时会额外携带当前推荐
+  关键词 `query`，其他列表不传关键词。
 
 各页面直接通过 `async/await` 与 `AbortController` 管理请求状态，切换类型或离开页面时取消读取请求并忽略旧响应。
 翻页复用上次成功提交的筛选条件，失败后保留原页便于重试。写操作在提交期间禁用相关
@@ -140,7 +146,7 @@ const video = await getVideo('BV1GJ411x7h7')
 数据概览切换分类时保留搜索框中已输入的内容。
 
 - `getVideoComments`：`GET /api/videos/{bvid}/comments?cursor=0&limit=20`。
-- `getVideoDanmaku`：`GET /api/videos/{bvid}/danmaku?cursor=0&limit=50`。
+- `getVideoDanmaku`：`GET /api/videos/{bvid}/danmaku?cursor=0&limit=50&cid=123456&sort_by=time`，支持按分 P CID 筛选和时间/权重排序。
 - `getVideoSubtitles`：`GET /api/videos/{bvid}/subtitles`。
 
 以上接口当前公开访问，不携带 Token，展示后端已收录数据，不触发实时采集。

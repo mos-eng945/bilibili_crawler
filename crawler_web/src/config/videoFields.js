@@ -7,7 +7,7 @@ export const VIDEO_FIELD_LABELS = {
   mid: 'UP 主 MID',
   up_name: 'UP 主',
   published_at: '发布时间',
-  duration_seconds: '时长（秒）',
+  duration_seconds: '时长',
   tid: '分区 ID',
   partition_name: '分区',
   cover_url: '封面地址',

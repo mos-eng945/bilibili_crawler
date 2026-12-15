@@ -5,7 +5,6 @@ import { storeToRefs } from 'pinia'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import OverviewToolbar from '@/components/OverviewToolbar.vue'
-import RecommendWeightsPanel from '@/components/RecommendWeightsPanel.vue'
 import UpProfileCard from '@/components/UpProfileCard.vue'
 import VideoLinks from '@/components/VideoLinks.vue'
 import { useOverviewVideos } from '@/composables/useOverviewVideos'
@@ -23,7 +22,6 @@ const {
   categoryId,
   sortBy,
   durationPreset,
-  recommendWeights,
   learningCategories,
   categoriesLoading,
   categoryError,
@@ -41,6 +39,7 @@ const {
   resetVideoResult,
   searchVideos,
   loadNextPage,
+  appliedFilters,
 } = useOverviewVideos()
 
 const pageTitle = computed(() => {
@@ -58,6 +57,20 @@ const searchPlaceholder = computed(() => {
     return '输入 UP 主 MID'
   }
   return '输入学习关键词获取推荐'
+})
+
+const recommendationAnalysisQuery = computed(() => {
+  if (selectedCategory.value !== 'search') {
+    return ''
+  }
+  if (
+    appliedFilters.value
+    && appliedFilters.value.type === 'search'
+    && typeof appliedFilters.value.text === 'string'
+  ) {
+    return appliedFilters.value.text
+  }
+  return searchQuery.value.trim()
 })
 
 // “关键词搜索”和“UP 主”各自维护独立输入值，切换标签时互不干扰。
@@ -87,7 +100,7 @@ const columns = computed(() => {
     }
     if (
       selectedCategory.value !== 'search'
-      && (column.key === 'relevance_score' || column.key === 'score_detail')
+      && column.key === 'score_detail'
     ) {
       continue
     }
@@ -119,7 +132,6 @@ function buildQuerySignature() {
     categoryId.value,
     sortBy.value,
     durationPreset.value,
-    recommendWeights.value,
   ])
 }
 
@@ -131,7 +143,6 @@ function handleSearch(options = {}) {
     categoryId: categoryId.value,
     sortBy: sortBy.value,
     durationPreset: durationPreset.value,
-    weights: recommendWeights.value,
     learningCategories: learningCategories.value,
     recordHistory: Boolean(options.recordHistory),
   }, searchPlaceholder.value)
@@ -270,13 +281,6 @@ onActivated(() => {
       @filter-change="handleFilterChange"
     />
 
-    <RecommendWeightsPanel
-      v-if="selectedCategory === 'search'"
-      v-model:weights="recommendWeights"
-      :loading="loading"
-      @apply="handleFilterChange"
-    />
-
     <p v-if="categoryError && selectedCategory !== 'up'" class="query-error" role="alert">
       分类加载失败：{{ categoryError }}
       <button class="query-button" type="button" :disabled="categoriesLoading" @click="retryLoadCategories">
@@ -322,7 +326,6 @@ onActivated(() => {
       </template>
       <template #cell-score_detail="{ row }">
         <div v-if="row.detail" class="score-detail">
-          <span class="score-detail__item">相关 {{ formatDetailScore(row.detail.similarity) }}</span>
           <span class="score-detail__item">热度 {{ formatDetailScore(row.detail.popularity) }}</span>
           <span class="score-detail__item">弹幕 {{ formatDetailScore(row.detail.sentiment) }}</span>
           <span class="score-detail__item">评论 {{ formatDetailScore(row.detail.comment_quality) }}</span>
@@ -330,7 +333,10 @@ onActivated(() => {
         <span v-else>-</span>
       </template>
       <template #cell-actions="{ row }">
-        <VideoLinks :bvid="row.bvid" />
+        <VideoLinks
+          :bvid="row.bvid"
+          :analysis-query="recommendationAnalysisQuery"
+        />
       </template>
     </DataTable>
 

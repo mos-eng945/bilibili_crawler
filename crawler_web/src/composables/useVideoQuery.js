@@ -7,7 +7,7 @@ import {
 } from '@/api'
 
 // 按查询类型显式调用对应的接口函数，不使用字典动态映射。
-async function fetchVideoByType(bvid, type, cursor, signal) {
+async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
   if (type === 'info') {
     return await getVideo(bvid, { signal })
   }
@@ -17,7 +17,12 @@ async function fetchVideoByType(bvid, type, cursor, signal) {
   }
 
   if (type === 'danmaku') {
-    return await getVideoDanmaku(bvid, { cursor, signal })
+    return await getVideoDanmaku(bvid, {
+      cursor,
+      signal,
+      cid: options.cid,
+      sortBy: options.sortBy,
+    })
   }
 
   if (type === 'subtitles') {
@@ -35,11 +40,13 @@ export function useVideoQuery() {
   const error = ref('')
   const queried = ref(false)
   const nextCursor = ref(null)
+  const availableCids = ref([])
   const hasMore = computed(() => nextCursor.value !== null)
 
   let activeRequest = null
   let currentBvid = ''
   let currentType = ''
+  let currentOptions = {}
 
   function cancelActiveRequest() {
     if (activeRequest) {
@@ -56,8 +63,10 @@ export function useVideoQuery() {
     records.value = []
     queried.value = false
     nextCursor.value = null
+    availableCids.value = []
     currentBvid = ''
     currentType = ''
+    currentOptions = {}
   }
 
   // 统一更新列表记录与下一页游标。
@@ -86,7 +95,7 @@ export function useVideoQuery() {
   }
 
   // 发起新的视频查询，先清空旧数据，再从第一页开始请求。
-  async function queryVideo(bvidInput, type) {
+  async function queryVideo(bvidInput, type, options = {}) {
     if (loading.value) {
       return
     }
@@ -108,7 +117,13 @@ export function useVideoQuery() {
     loading.value = true
 
     try {
-      const data = await fetchVideoByType(trimmedBvid, type, 0, request.signal)
+      const data = await fetchVideoByType(
+        trimmedBvid,
+        type,
+        0,
+        request.signal,
+        options,
+      )
       if (activeRequest !== request) {
         return
       }
@@ -117,11 +132,15 @@ export function useVideoQuery() {
         video.value = data
       } else {
         updateRecords(data, 0, false)
+        if (type === 'danmaku' && Array.isArray(data.cids)) {
+          availableCids.value = data.cids
+        }
       }
 
       queried.value = true
       currentBvid = trimmedBvid
       currentType = type
+      currentOptions = { ...options }
     } catch (err) {
       if (activeRequest !== request || request.signal.aborted) {
         return
@@ -149,7 +168,13 @@ export function useVideoQuery() {
     const cursor = nextCursor.value
 
     try {
-      const data = await fetchVideoByType(currentBvid, currentType, cursor, request.signal)
+      const data = await fetchVideoByType(
+        currentBvid,
+        currentType,
+        cursor,
+        request.signal,
+        currentOptions,
+      )
       if (activeRequest !== request) {
         return
       }
@@ -177,6 +202,7 @@ export function useVideoQuery() {
     error,
     queried,
     hasMore,
+    availableCids,
     reset,
     queryVideo,
     loadMore,

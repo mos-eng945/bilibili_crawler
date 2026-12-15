@@ -97,8 +97,11 @@ class Danmaku(SQLModel, table=True):
 
     id: int = Field(primary_key=True)
     bvid: str = Field(max_length=32)
+    cid: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0, index=True),
+    )
     time_text: str = Field(default="", max_length=32)
-    time_seconds: int = Field(default=0)
     weight: int = Field(default=1)
     content: str | None = Field(default=None, sa_column=Column(Text))
     hash: str = Field(default="", max_length=64)
@@ -191,6 +194,51 @@ class VideoEmbedding(SQLModel, table=True):
     embedding: bytes = Field(sa_column=Column(BLOB))
     dimension: int = Field(default=0)
     updated_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime),
+    )
+
+
+class RecommendSearchVideo(SQLModel, table=True):
+    """保存当前关键词的 B 站搜索结果，供后端统一排序和分页。"""
+
+    __tablename__ = "recommend_search_videos"
+
+    id: int | None = Field(default=None, primary_key=True)
+    query_keyword: str = Field(max_length=200, index=True)
+    bilibili_order: int = Field(default=0)
+    bvid: str = Field(max_length=32, index=True)
+    title: str | None = Field(default=None, sa_column=Column(Text))
+    description: str | None = Field(default=None, sa_column=Column(Text))
+    mid: int = Field(default=0, sa_column=Column(BigInteger, default=0))
+    up_name: str = Field(default="", max_length=255)
+    partition_name: str = Field(default="", max_length=64)
+    tags: str | None = Field(default=None, sa_column=Column(Text))
+    duration_seconds: int = Field(default=0)
+    cover_url: str = Field(default="", max_length=512)
+    view_count: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0),
+    )
+    like_count: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0),
+    )
+    favorite_count: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0),
+    )
+    danmaku_count: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0),
+    )
+    published_at: str = Field(default="", max_length=64)
+    popularity: float = Field(default=0.0)
+    sentiment: float = Field(default=0.0)
+    comment_quality: float = Field(default=0.0)
+    comprehensive_score: float = Field(default=0.0)
+    category_ids: str = Field(default="", max_length=512)
+    created_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime),
     )

@@ -72,7 +72,7 @@ def get_danmaku_paths(video_dir, pages, structured_output=False):
     return paths
 
 
-def parse_danmaku_rows(raw, seen):
+def parse_danmaku_rows(raw, seen, cid=0):
     """解码一个分段响应，返回去重后的 CSV 行。"""
     reply = dm_pb2.DmSegMobileReply()  # pyright: ignore[reportAttributeAccessIssue]
     reply.ParseFromString(raw)
@@ -88,6 +88,7 @@ def parse_danmaku_rows(raw, seen):
         rows.append(
             [
                 elem.id,
+                cid,
                 format_milliseconds(elem.progress),
                 elem.weight,
                 elem.content,
@@ -169,6 +170,7 @@ def crawl_page(session, page_info, total_pages, csv_file):
         writer.writerow(
             [
                 "弹幕id",
+                "分P CID",
                 "出现时间",
                 "权重",
                 "内容",
@@ -193,7 +195,7 @@ def crawl_page(session, page_info, total_pages, csv_file):
             failures = 0
 
             if raw:
-                rows = parse_danmaku_rows(raw, seen_danmaku)
+                rows = parse_danmaku_rows(raw, seen_danmaku, cid=cid)
             else:
                 rows = []
 

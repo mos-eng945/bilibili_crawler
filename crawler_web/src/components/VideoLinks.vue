@@ -1,13 +1,27 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   bvid: { type: String, required: true },
+  analysisQuery: { type: String, default: '' },
+})
+
+const analysisLocation = computed(() => {
+  const query = {
+    bvid: props.bvid,
+    source: 'full',
+  }
+  if (props.analysisQuery) {
+    query.query = props.analysisQuery
+  }
+  return { path: '/analysis', query }
 })
 </script>
 
 <template>
   <span class="video-links">
     <RouterLink :to="{ path: '/video', query: { bvid } }">详情</RouterLink>
-    <RouterLink :to="{ path: '/analysis', query: { bvid } }">分析</RouterLink>
+    <RouterLink :to="analysisLocation">分析</RouterLink>
   </span>
 </template>
 

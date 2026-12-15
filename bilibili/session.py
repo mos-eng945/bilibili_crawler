@@ -45,7 +45,9 @@ class Session:
     """共享登录态；`cookie` 和 `mixin_key` 只获取一次（线程安全）。"""
 
     def __init__(self, state=None, cookie=None, mixin_key=None):
-        self._lock = threading.Lock()
+        # cookie、video_info、up_follower_count 和 video_dir 之间存在同线程
+        # 嵌套访问，必须使用可重入锁，否则首次读取 video_info 会卡死。
+        self._lock = threading.RLock()
         self._state = state  # 登录状态字典；None 表示还没读 bilibili_state.json
         self._cookie = cookie  # 缓存拼好的 Cookie 请求头
         self._mixin_key = mixin_key  # 缓存 WBI 签名密钥

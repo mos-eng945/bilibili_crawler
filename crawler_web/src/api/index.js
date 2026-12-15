@@ -22,4 +22,6 @@ export {
   getVideoDanmaku,
   getVideoSubtitles,
   getVideoAnalysis,
+  getVideoFull,
+  stopVideoAnalysis,
 } from './video'

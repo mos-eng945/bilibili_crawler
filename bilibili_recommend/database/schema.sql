@@ -45,15 +45,15 @@ CREATE TABLE IF NOT EXISTS video_tags (
 CREATE TABLE IF NOT EXISTS danmaku (
     id           BIGINT PRIMARY KEY,
     bvid         VARCHAR(32) NOT NULL,
+    cid          BIGINT DEFAULT 0,
     time_text    VARCHAR(32) DEFAULT '',
-    time_seconds INT DEFAULT 0,
     weight       INT DEFAULT 1,
     content      TEXT,
     hash         VARCHAR(64) DEFAULT '',
     send_time    DATETIME NULL,
     pool         INT DEFAULT 0,
     KEY idx_bvid (bvid),
-    KEY idx_bvid_time (bvid, time_seconds)
+    KEY idx_bvid_cid (bvid, cid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS comments (
@@ -102,5 +102,33 @@ CREATE TABLE IF NOT EXISTS video_texts (
     bvid       VARCHAR(32) PRIMARY KEY,
     video_text TEXT,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS recommend_search_videos (
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+    query_keyword     VARCHAR(200) NOT NULL,
+    bilibili_order    INT DEFAULT 0,
+    bvid              VARCHAR(32) NOT NULL,
+    title             TEXT,
+    description       TEXT,
+    mid               BIGINT DEFAULT 0,
+    up_name           VARCHAR(255) DEFAULT '',
+    partition_name    VARCHAR(64) DEFAULT '',
+    tags              TEXT,
+    duration_seconds  INT DEFAULT 0,
+    cover_url         VARCHAR(512) DEFAULT '',
+    view_count        BIGINT DEFAULT 0,
+    like_count        BIGINT DEFAULT 0,
+    favorite_count    BIGINT DEFAULT 0,
+    danmaku_count     BIGINT DEFAULT 0,
+    published_at      VARCHAR(64) DEFAULT '',
+    popularity        DOUBLE DEFAULT 0,
+    sentiment         DOUBLE DEFAULT 0,
+    comment_quality   DOUBLE DEFAULT 0,
+    comprehensive_score DOUBLE DEFAULT 0,
+    category_ids      VARCHAR(512) DEFAULT '',
+    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_search_keyword (query_keyword),
+    KEY idx_search_bvid (bvid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

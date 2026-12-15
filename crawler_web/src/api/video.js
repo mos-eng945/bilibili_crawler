@@ -73,7 +73,12 @@ export async function getVideoDanmaku(bvid, options = {}) {
     cursor = options.cursor
   }
 
-  const query = buildQuery({ cursor, limit: 50 })
+  const query = buildQuery({
+    cursor,
+    limit: 50,
+    cid: options.cid,
+    sort_by: options.sortBy,
+  })
   return requestApi(`/api/videos/${videoId}/danmaku${query}`, {
     signal: options.signal,
   })
@@ -90,5 +95,21 @@ export async function getVideoAnalysis(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   return requestApi(`/api/videos/${videoId}/analysis`, {
     signal: options.signal,
+  })
+}
+
+// 获取视频完整数据；传入 query 时后端同时计算该视频的匹配度分。
+export async function getVideoFull(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  const query = buildQuery({ query: options.query })
+  return requestApi(`/api/videos/${videoId}/full${query}`, {
+    signal: options.signal,
+  })
+}
+
+export async function stopVideoAnalysis(bvid) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/analysis/stop`, {
+    method: 'POST',
   })
 }

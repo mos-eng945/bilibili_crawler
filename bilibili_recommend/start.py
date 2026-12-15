@@ -1,7 +1,8 @@
-"""One-command backend startup with automatic data pipeline refresh."""
+"""One-command backend startup.
 
-import subprocess
-import sys
+视频数据改为在接口按需采集并入库，启动时不再全量扫描爬虫输出。
+"""
+
 from pathlib import Path
 
 import uvicorn
@@ -11,15 +12,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 
 
 def main():
-    """先更新数据，再启动 FastAPI 后端。"""
-    print("正在更新数据流水线...")
-    result = subprocess.run(
-        [sys.executable, "-m", "database.run_pipeline"],
-        cwd=ROOT_DIR,
-    )
-    if result.returncode != 0:
-        print(f"数据流水线执行失败，继续使用已有数据：退出码 {result.returncode}")
-
+    """启动 FastAPI 后端，不执行全量数据导入或分析。"""
     print("正在启动后端...")
     uvicorn.run(
         "auth.main:app",
