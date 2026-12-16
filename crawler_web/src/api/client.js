@@ -53,7 +53,9 @@ async function parseResponse(response, requestToken = '') {
   const data = await readResponseData(response)
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(data))
+    const error = new Error(getErrorMessage(data))
+    error.status = response.status
+    throw error
   }
 
   return data

@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import OverviewToolbar from '@/components/OverviewToolbar.vue'
+import PageBackButton from '@/components/PageBackButton.vue'
 import UpProfileCard from '@/components/UpProfileCard.vue'
 import VideoLinks from '@/components/VideoLinks.vue'
 import { useOverviewVideos } from '@/composables/useOverviewVideos'
@@ -224,6 +225,9 @@ function retryLoadCategories() {
 watch(
   () => route.query.type,
   (nextType) => {
+    if (route.path !== '/overview') {
+      return
+    }
     if (typeof nextType === 'string' && VALID_CATEGORIES.has(nextType)) {
       applyCategorySelection(nextType)
     }
@@ -263,8 +267,9 @@ onActivated(() => {
 
 <template>
   <section class="overview" aria-labelledby="overview-title">
-    <header class="overview-header">
+    <header class="overview-header section-toolbar">
       <h1 id="overview-title">{{ pageTitle }}</h1>
+      <PageBackButton />
     </header>
 
     <OverviewToolbar
@@ -318,6 +323,7 @@ onActivated(() => {
       :columns="columns"
       :rows="rows"
       :loading="loading"
+      :loading-more="loadingMore"
       empty-text="暂无查询结果"
       @reach-bottom="handleReachBottom"
     >

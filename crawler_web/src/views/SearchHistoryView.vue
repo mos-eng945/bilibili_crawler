@@ -4,6 +4,7 @@ import { clearSearchHistory, getSearchHistory } from '@/api'
 import { useAuthStore } from '@/stores'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBackButton from '@/components/PageBackButton.vue'
 import {
   clearSearchHistoryTimes,
   mergeSearchHistory,
@@ -122,11 +123,9 @@ onBeforeUnmount(cancelLoadRequest)
     <header class="overview-header section-toolbar">
       <h1 id="history-title">搜索历史</h1>
       <div class="row-actions">
-        <button class="query-button" type="button" :disabled="loading || clearing" @click="loadHistory">
-          刷新
-        </button>
+        <PageBackButton />
         <button
-          class="query-button"
+          class="query-button query-button--danger"
           type="button"
           :disabled="loading || clearing || displayRows.length === 0"
           @click="confirming = true"

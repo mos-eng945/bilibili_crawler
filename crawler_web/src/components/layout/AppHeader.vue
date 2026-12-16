@@ -1,23 +1,20 @@
 <script setup>
 import AccountMenu from '@/components/AccountMenu.vue'
-import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
 </script>
 
 <template>
   <header class="topbar">
-    <RouterLink class="brand" to="/project">
-      <img class="brand__mark" src="@/assets/brand.svg" alt="" width="30" height="30" />
-      <div class="brand__text">
-        <strong>Bilibili 数据分析台</strong>
+    <div class="topbar__inner">
+      <RouterLink class="brand" to="/project">
+        <img class="brand__mark" src="@/assets/brand.svg" alt="" width="28" height="28" />
+        <div class="brand__text">
+          <strong>Bilibili 数据分析台</strong>
+        </div>
+      </RouterLink>
+
+      <div class="topbar__actions">
+        <AccountMenu />
       </div>
-    </RouterLink>
-
-    <div class="topbar__nav">
-      <SidebarNavigation orientation="horizontal" />
-    </div>
-
-    <div class="topbar__actions">
-      <AccountMenu />
     </div>
   </header>
 </template>
@@ -27,15 +24,10 @@ import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  min-height: 60px;
-  padding: 0 24px;
-  background: var(--index-panel);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--index-border);
-  box-shadow: var(--shadow-sm);
 }
 
 .topbar::before {
@@ -45,14 +37,25 @@ import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
   left: 0;
   height: 2px;
   background: var(--brand-stripe);
+  opacity: 0.85;
   content: '';
 }
 
-.brand {
+.topbar__inner {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 64px;
+  padding: 0 24px;
+}
+
+.brand {
+  display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   color: inherit;
   text-decoration: none;
@@ -60,12 +63,13 @@ import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
 }
 
 .brand:hover {
-  opacity: 0.88;
+  opacity: 0.84;
 }
 
 .brand__mark {
   display: block;
   flex: none;
+  border-radius: 8px;
 }
 
 .brand__text {
@@ -79,58 +83,21 @@ import SidebarNavigation from '@/components/layout/SidebarNavigation.vue'
   color: var(--index-text);
   font-size: 15px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.brand__text span {
-  color: var(--index-faint);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  line-height: 1.3;
-}
-
-.topbar__nav {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.topbar__nav::-webkit-scrollbar {
-  display: none;
-}
-
 .topbar__actions {
+  display: flex;
   flex: none;
-}
-
-@media (max-width: 1024px) {
-  .topbar {
-    gap: 12px;
-    padding: 0 16px;
-  }
-
-  .brand__text span {
-    display: none;
-  }
+  align-items: center;
 }
 
 @media (max-width: 760px) {
-  .topbar {
-    flex-wrap: wrap;
-    row-gap: 6px;
-    padding: 10px 16px 8px;
-  }
-
-  .topbar__nav {
-    order: 3;
-    flex-basis: 100%;
-    padding-top: 6px;
-    border-top: 1px solid var(--index-border);
+  .topbar__inner {
+    min-height: 58px;
+    padding: 0 16px;
   }
 }
 </style>

@@ -137,7 +137,14 @@ onBeforeUnmount(() => {
       @click="accountOpen = !accountOpen"
     >
       <span class="account__avatar">
-        <img :src="avatarSource" alt="" width="26" height="26" @error="avatarFailed = true" />
+        <img
+          :src="avatarSource"
+          alt=""
+          width="26"
+          height="26"
+          referrerpolicy="no-referrer"
+          @error="avatarFailed = true"
+        />
       </span>
       <span class="account__label">{{ accountLabel }}</span>
       <ChevronDown

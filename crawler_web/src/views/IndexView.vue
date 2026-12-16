@@ -1,5 +1,6 @@
 <script setup>
 import AppHeader from '@/components/layout/AppHeader.vue'
+import AppSidebar from '@/components/layout/AppSidebar.vue'
 
 // 缓存高频切换的数据与展示视图，返回时免去重复销毁重建与重复请求。
 const CACHED_VIEWS = [
@@ -15,6 +16,7 @@ const CACHED_VIEWS = [
   <div class="index">
     <AppHeader />
     <div class="layout">
+      <AppSidebar />
       <main class="content">
         <RouterView v-slot="{ Component }">
           <KeepAlive :include="CACHED_VIEWS" :max="6">
@@ -47,10 +49,12 @@ const CACHED_VIEWS = [
 }
 
 .layout {
+  display: flex;
   min-height: calc(100vh - 64px);
 }
 
 .content {
+  flex: 1 1 auto;
   width: 100%;
   max-width: 1800px;
   min-width: 0;
@@ -66,7 +70,8 @@ const CACHED_VIEWS = [
 
 @media (max-width: 760px) {
   .layout {
-    min-height: calc(100vh - 96px);
+    flex-direction: column;
+    min-height: calc(100vh - 58px);
   }
 
   .content {

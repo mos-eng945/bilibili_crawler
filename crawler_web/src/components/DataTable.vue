@@ -7,6 +7,8 @@ const props = defineProps({
   columns: { type: Array, default: () => [] },
   rows: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
+  loadingMore: { type: Boolean, default: false },
+  loadingMoreText: { type: String, default: '正在加载更多…' },
   error: { type: String, default: '' },
   emptyText: { type: String, default: '暂无数据' },
   showRowNumbers: { type: Boolean, default: true },
@@ -14,17 +16,21 @@ const props = defineProps({
   virtualThreshold: { type: Number, default: 60 },
   estimatedRowHeight: { type: Number, default: 46 },
   overscan: { type: Number, default: 8 },
-  bottomThreshold: { type: Number, default: 80 },
+  bottomThreshold: { type: Number, default: 180 },
 })
 
 const emit = defineEmits(['reach-bottom'])
 
 const scrollContainerRef = ref(null)
+const headerRowRef = ref(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(600)
+const lockedColumnWidths = ref(null)
+const lockedTableWidth = ref(0)
 
 let scrollFrameId = null
 let resizeObserver = null
+let lastContainerWidth = 0
 
 const columnCount = computed(() => {
   const count = Math.max(props.columns.length, 1)
@@ -83,16 +89,117 @@ const visibleRows = computed(() => {
   return slice
 })
 
+const columnSignature = computed(() => {
+  const keys = []
+  for (const column of props.columns) {
+    keys.push(column.key)
+  }
+  return `${props.fixedLayout}:${props.showRowNumbers}:${keys.join(',')}`
+})
+
+const isColumnWidthLocked = computed(() => {
+  return !props.fixedLayout && lockedColumnWidths.value !== null && lockedTableWidth.value > 0
+})
+
+const tableStyle = computed(() => {
+  if (!isColumnWidthLocked.value) {
+    return undefined
+  }
+  return {
+    width: `${lockedTableWidth.value}px`,
+  }
+})
+
+function getColumnStyle(column) {
+  if (isColumnWidthLocked.value) {
+    const measuredWidth = lockedColumnWidths.value[column.key]
+    if (typeof measuredWidth === 'number' && measuredWidth > 0) {
+      return { width: `${measuredWidth}px` }
+    }
+  }
+  if (column.width) {
+    return { width: column.width }
+  }
+  return undefined
+}
+
+function clearLockedColumns() {
+  lockedColumnWidths.value = null
+  lockedTableWidth.value = 0
+}
+
+// 首批数据渲染后锁定各列宽度，避免虚拟滚动切换可见行时表头左右抖动。
+function measureAndLockColumns() {
+  if (props.fixedLayout || props.rows.length === 0 || props.columns.length === 0) {
+    return
+  }
+  const headerRow = headerRowRef.value
+  if (!headerRow) {
+    return
+  }
+
+  const cells = headerRow.children
+  let offset = 0
+  let totalWidth = 0
+  if (props.showRowNumbers) {
+    offset = 1
+    if (cells.length > 0) {
+      totalWidth += Math.ceil(cells[0].getBoundingClientRect().width)
+    }
+  }
+
+  const nextWidths = {}
+  for (let index = 0; index < props.columns.length; index += 1) {
+    const cell = cells[index + offset]
+    if (!cell) {
+      continue
+    }
+    const width = Math.ceil(cell.getBoundingClientRect().width)
+    if (width > 0) {
+      nextWidths[props.columns[index].key] = width
+      totalWidth += width
+    }
+  }
+
+  if (Object.keys(nextWidths).length === props.columns.length && totalWidth > 0) {
+    lockedColumnWidths.value = nextWidths
+    lockedTableWidth.value = totalWidth
+  }
+}
+
+function scheduleColumnLock() {
+  if (props.fixedLayout || props.rows.length === 0 || props.columns.length === 0) {
+    return
+  }
+  nextTick(() => {
+    measureAndLockColumns()
+  })
+}
+
 function updateViewportHeight() {
   const container = scrollContainerRef.value
-  if (container && container.clientHeight > 0) {
+  if (!container) {
+    return
+  }
+  if (container.clientHeight > 0) {
     viewportHeight.value = container.clientHeight
+  }
+  // 仅当容器横向宽度变化（例如调整窗口、侧栏或页面重新显示）时测算列宽，纵向滚动不触发。
+  if (container.clientWidth > 0 && container.clientWidth !== lastContainerWidth) {
+    const hadPreviousWidth = lastContainerWidth > 0
+    lastContainerWidth = container.clientWidth
+    if (hadPreviousWidth && isColumnWidthLocked.value) {
+      clearLockedColumns()
+      scheduleColumnLock()
+    } else if (!props.fixedLayout && props.rows.length > 0 && !isColumnWidthLocked.value) {
+      scheduleColumnLock()
+    }
   }
 }
 
 function checkReachBottom() {
   const container = scrollContainerRef.value
-  if (!container || props.rows.length === 0 || props.loading) {
+  if (!container || props.rows.length === 0 || props.loading || props.loadingMore) {
     return
   }
 
@@ -121,6 +228,26 @@ function handleScroll() {
 }
 
 watch(
+  [columnSignature, () => props.rows.length > 0],
+  ([nextSignature, hasRows], [prevSignature]) => {
+    if (!hasRows || nextSignature !== prevSignature) {
+      clearLockedColumns()
+    }
+    if (hasRows && !lockedColumnWidths.value) {
+      scheduleColumnLock()
+    }
+  },
+  { immediate: true },
+)
+
+// 数据量跨过阈值启用虚拟滚动时，立即同步当前滚动位置，避免可视区域跳回顶部造成卡顿。
+watch(isVirtual, (enabled) => {
+  if (enabled && scrollContainerRef.value) {
+    scrollTop.value = scrollContainerRef.value.scrollTop
+  }
+})
+
+watch(
   () => props.rows.length,
   (nextLength, prevLength) => {
     // 数据被清空或切换为更少条数时重置滚动位置；追加翻页时保留当前位置。
@@ -145,6 +272,9 @@ watch(
 
 onMounted(() => {
   updateViewportHeight()
+  if (props.rows.length > 0 && !lockedColumnWidths.value) {
+    scheduleColumnLock()
+  }
   if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.value) {
     resizeObserver = new ResizeObserver(() => {
       updateViewportHeight()
@@ -179,7 +309,7 @@ function formatValue(value) {
 </script>
 
 <template>
-  <div class="data-table-shell" :class="{ 'is-loading': loading }" :aria-busy="loading">
+  <div class="data-table-shell" :class="{ 'is-loading': loading }" :aria-busy="loading || loadingMore">
     <div v-if="loading" class="data-table-progress" aria-hidden="true"></div>
 
     <div
@@ -190,13 +320,17 @@ function formatValue(value) {
       aria-label="数据表格"
       @scroll.passive="handleScroll"
     >
-      <table aria-label="查询结果" :class="{ 'is-fixed': fixedLayout }">
+      <table
+        aria-label="查询结果"
+        :class="{ 'is-fixed': fixedLayout, 'is-locked': isColumnWidthLocked }"
+        :style="tableStyle"
+      >
         <colgroup>
           <col v-if="showRowNumbers" style="width: 64px" />
-          <col v-for="column in columns" :key="column.key" :style="{ width: column.width }" />
+          <col v-for="column in columns" :key="column.key" :style="getColumnStyle(column)" />
         </colgroup>
         <thead>
-          <tr>
+          <tr ref="headerRowRef">
             <th v-if="showRowNumbers" class="row-number" scope="col">序号</th>
             <th v-if="columns.length === 0" scope="col" aria-label="数据"></th>
             <th v-for="column in columns" :key="column.key" scope="col">{{ column.label }}</th>
@@ -235,6 +369,14 @@ function formatValue(value) {
             </tr>
             <tr v-if="visibleRange.bottomHeight > 0" class="virtual-spacer" aria-hidden="true">
               <td :colspan="columnCount" :style="{ height: visibleRange.bottomHeight + 'px' }"></td>
+            </tr>
+            <tr v-if="loadingMore" class="loading-more-row">
+              <td :colspan="columnCount" class="loading-more-cell">
+                <div class="loading-more-indicator" role="status" aria-live="polite">
+                  <LoaderCircle class="loading-spinner" :size="16" aria-hidden="true" />
+                  <span>{{ loadingMoreText }}</span>
+                </div>
+              </td>
             </tr>
           </template>
         </tbody>
@@ -373,6 +515,11 @@ table.is-fixed {
   table-layout: fixed;
 }
 
+table.is-locked {
+  min-width: 100%;
+  table-layout: fixed;
+}
+
 .is-fixed .data-cell {
   min-width: 0;
   max-width: none;
@@ -405,7 +552,7 @@ tbody tr:last-child td {
   border-bottom: 0;
 }
 
-tbody tr:hover td:not(.empty-state) {
+tbody tr:hover td:not(.empty-state):not(.loading-more-cell) {
   background: #fff8fb;
 }
 
@@ -460,6 +607,22 @@ tbody tr:hover td.row-number {
   padding: 0;
   border: 0;
   pointer-events: none;
+}
+
+.loading-more-cell {
+  padding: 14px 16px;
+  text-align: center;
+  background: var(--overview-surface, #f8fafd);
+}
+
+.loading-more-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--overview-accent-strong, #e14d79);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .query-error {

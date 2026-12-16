@@ -113,3 +113,35 @@ export async function stopVideoAnalysis(bvid) {
     method: 'POST',
   })
 }
+
+export async function crawlVideoInfo(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl/info`, {
+    method: 'POST',
+    signal: options.signal,
+  })
+}
+
+export async function crawlVideoComments(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl/comments`, {
+    method: 'POST',
+    signal: options.signal,
+  })
+}
+
+export async function crawlVideoDanmaku(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl/danmaku`, {
+    method: 'POST',
+    signal: options.signal,
+  })
+}
+
+export async function crawlVideoSubtitles(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl/subtitles`, {
+    method: 'POST',
+    signal: options.signal,
+  })
+}

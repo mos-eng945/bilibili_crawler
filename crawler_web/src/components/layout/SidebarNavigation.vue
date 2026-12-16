@@ -163,26 +163,43 @@ function isItemActive(item) {
 .nav.is-horizontal .nav__list {
   flex-direction: row;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   width: max-content;
+  padding: 4px;
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  border-radius: 999px;
 }
 
 .nav.is-horizontal .nav__item {
   width: auto;
-  height: 38px;
-  gap: 7px;
-  padding: 0 13px;
-  border-radius: 10px;
+  height: 34px;
+  gap: 6px;
+  padding: 0 14px;
+  color: var(--index-muted);
+  border-radius: 999px;
+  transition: color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.nav.is-horizontal .nav__item :deep(svg) {
+  width: 15px;
+  height: 15px;
+}
+
+.nav.is-horizontal .nav__item:hover {
+  color: var(--index-text);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.nav.is-horizontal .nav__item.is-active {
+  color: var(--index-accent-strong);
+  font-weight: 600;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(251, 114, 153, 0.18);
 }
 
 .nav.is-horizontal .nav__item.is-active::before {
-  top: auto;
-  right: 12px;
-  bottom: 2px;
-  left: 12px;
-  width: auto;
-  height: 2px;
-  border-radius: 999px;
+  display: none;
 }
 
 @media (max-width: 760px) {

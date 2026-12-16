@@ -95,6 +95,10 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['getVideoAnalysis', ['BV-demo'], 'GET', '/api/videos/BV-demo/analysis'],
     ['getVideoFull', ['BV-demo', { query: 'Python' }], 'GET', '/api/videos/BV-demo/full?query=Python'],
     ['stopVideoAnalysis', ['BV-demo'], 'POST', '/api/videos/BV-demo/analysis/stop'],
+    ['crawlVideoInfo', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/info'],
+    ['crawlVideoComments', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/comments'],
+    ['crawlVideoDanmaku', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/danmaku'],
+    ['crawlVideoSubtitles', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/subtitles'],
   ]
 
   // 新增导出函数后必须补充对应的契约检查。

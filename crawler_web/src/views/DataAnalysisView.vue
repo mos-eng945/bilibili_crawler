@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores'
 import { recordLocalSearchAction } from '@/utils/searchHistoryTime'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBackButton from '@/components/PageBackButton.vue'
 import {
   ANALYSIS_COLUMNS,
   ANALYSIS_FIELD_LABELS,
@@ -153,6 +154,9 @@ async function stopAnalysis() {
 watch(
   () => [route.query.bvid, route.query.query, route.query.source],
   ([bvid]) => {
+    if (route.path !== '/analysis') {
+      return
+    }
     resetAnalysis()
     searchQuery.value = ''
     if (typeof bvid === 'string' && bvid.trim()) {
@@ -176,8 +180,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="overview" aria-labelledby="analysis-title">
-    <header class="overview-header">
+    <header class="overview-header section-toolbar">
       <h1 id="analysis-title">数据分析</h1>
+      <PageBackButton />
     </header>
     <div class="analysis-search-row">
       <form class="data-search" role="search" @submit.prevent="goToVideoQuery">
@@ -194,7 +199,7 @@ onBeforeUnmount(() => {
       <button
         v-if="loading && usesFullAnalysis"
         type="button"
-        class="query-button stop-analysis-button"
+        class="query-button query-button--danger stop-analysis-button"
         @click="stopAnalysis"
       >
         <Square :size="14" aria-hidden="true" />

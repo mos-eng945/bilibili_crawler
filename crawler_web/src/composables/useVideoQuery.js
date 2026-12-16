@@ -1,9 +1,14 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import {
+  crawlVideoComments,
+  crawlVideoDanmaku,
+  crawlVideoInfo,
+  crawlVideoSubtitles,
   getVideo,
   getVideoComments,
   getVideoDanmaku,
   getVideoSubtitles,
+  stopVideoAnalysis,
 } from '@/api'
 
 // 按查询类型显式调用对应的接口函数，不使用字典动态映射。
@@ -32,11 +37,33 @@ async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
   throw new Error('不支持的视频查询类型')
 }
 
+async function crawlVideoByType(bvid, type, signal) {
+  if (type === 'info') {
+    return await crawlVideoInfo(bvid, { signal })
+  }
+
+  if (type === 'comments') {
+    return await crawlVideoComments(bvid, { signal })
+  }
+
+  if (type === 'danmaku') {
+    return await crawlVideoDanmaku(bvid, { signal })
+  }
+
+  if (type === 'subtitles') {
+    return await crawlVideoSubtitles(bvid, { signal })
+  }
+
+  throw new Error('不支持的视频采集类型')
+}
+
 export function useVideoQuery() {
   // 接口返回的大列表与详情对象整体替换，使用 shallowRef 避免深度响应式代理开销。
   const video = shallowRef(null)
   const records = shallowRef([])
   const loading = ref(false)
+  const loadingMore = ref(false)
+  const crawling = ref(false)
   const error = ref('')
   const queried = ref(false)
   const nextCursor = ref(null)
@@ -58,6 +85,8 @@ export function useVideoQuery() {
   function reset() {
     cancelActiveRequest()
     loading.value = false
+    loadingMore.value = false
+    crawling.value = false
     error.value = ''
     video.value = null
     records.value = []
@@ -117,15 +146,59 @@ export function useVideoQuery() {
     loading.value = true
 
     try {
-      const data = await fetchVideoByType(
-        trimmedBvid,
-        type,
-        0,
-        request.signal,
-        options,
-      )
+      let data = null
+      let shouldCrawl = false
+      const allowCrawl = Boolean(options.crawlIfEmpty)
+
+      try {
+        data = await fetchVideoByType(
+          trimmedBvid,
+          type,
+          0,
+          request.signal,
+          options,
+        )
+      } catch (fetchErr) {
+        if (allowCrawl && type === 'info' && fetchErr.status === 404) {
+          shouldCrawl = true
+        } else {
+          throw fetchErr
+        }
+      }
+
       if (activeRequest !== request) {
         return
+      }
+
+      if (
+        allowCrawl
+        && !shouldCrawl
+        && type !== 'info'
+        && data
+        && Array.isArray(data.items)
+        && data.items.length === 0
+        && !(type === 'danmaku' && options.cid)
+      ) {
+        shouldCrawl = true
+      }
+
+      // 数据库暂无收录时，按需触发对应子类型的采集接口，采集完成后再按统一结构读取。
+      if (shouldCrawl) {
+        crawling.value = true
+        await crawlVideoByType(trimmedBvid, type, request.signal)
+        if (activeRequest !== request) {
+          return
+        }
+        data = await fetchVideoByType(
+          trimmedBvid,
+          type,
+          0,
+          request.signal,
+          options,
+        )
+        if (activeRequest !== request) {
+          return
+        }
       }
 
       if (type === 'info') {
@@ -150,6 +223,8 @@ export function useVideoQuery() {
       if (activeRequest === request) {
         activeRequest = null
         loading.value = false
+        loadingMore.value = false
+        crawling.value = false
       }
     }
   }
@@ -163,6 +238,7 @@ export function useVideoQuery() {
     const request = new AbortController()
     activeRequest = request
     loading.value = true
+    loadingMore.value = true
     error.value = ''
 
     const cursor = nextCursor.value
@@ -189,6 +265,27 @@ export function useVideoQuery() {
       if (activeRequest === request) {
         activeRequest = null
         loading.value = false
+        loadingMore.value = false
+      }
+    }
+  }
+
+  async function stopCrawl(bvidInput) {
+    cancelActiveRequest()
+    loading.value = false
+    loadingMore.value = false
+    crawling.value = false
+    error.value = ''
+
+    let targetBvid = currentBvid
+    if (typeof bvidInput === 'string' && bvidInput.trim()) {
+      targetBvid = bvidInput.trim()
+    }
+    if (targetBvid) {
+      try {
+        await stopVideoAnalysis(targetBvid)
+      } catch {
+        // 停止接口失败时不阻塞前端恢复可操作状态。
       }
     }
   }
@@ -199,6 +296,8 @@ export function useVideoQuery() {
     video,
     records,
     loading,
+    loadingMore,
+    crawling,
     error,
     queried,
     hasMore,
@@ -206,5 +305,6 @@ export function useVideoQuery() {
     reset,
     queryVideo,
     loadMore,
+    stopCrawl,
   }
 }

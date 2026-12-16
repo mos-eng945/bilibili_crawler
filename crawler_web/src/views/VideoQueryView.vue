@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Search } from '@lucide/vue'
+import { ArrowLeft, Search, Square } from '@lucide/vue'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
 import VideoCoverThumbnail from '@/components/VideoCoverThumbnail.vue'
@@ -47,6 +47,8 @@ const {
   video,
   records,
   loading,
+  loadingMore,
+  crawling,
   error,
   queried,
   hasMore,
@@ -54,6 +56,7 @@ const {
   reset,
   queryVideo,
   loadMore,
+  stopCrawl,
 } = useVideoQuery()
 
 const isVideoInfo = computed(() => selectedType.value === 'info')
@@ -280,6 +283,20 @@ function getCurrentUsername() {
   return ''
 }
 
+const searchButtonText = computed(() => {
+  if (crawling.value) {
+    return '采集中…'
+  }
+  if (loading.value && !loadingMore.value) {
+    return '查询中…'
+  }
+  return '查询'
+})
+
+function handleStopCrawl() {
+  return stopCrawl(searchQuery.value)
+}
+
 function searchVideo() {
   const trimmedBvid = searchQuery.value.trim()
   if (trimmedBvid) {
@@ -289,17 +306,24 @@ function searchVideo() {
     activeBvid.value = trimmedBvid
     recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     if (route.query.bvid !== trimmedBvid) {
-      router.replace({ path: '/video', query: { bvid: trimmedBvid } })
+      skipNextRouteBvidWatch = true
+      router.replace({ path: '/video', query: { bvid: trimmedBvid } }).catch(() => {
+        skipNextRouteBvidWatch = false
+      })
     }
   }
   return queryVideo(
     searchQuery.value,
     selectedType.value,
-    buildQueryOptions(selectedType.value),
+    {
+      ...buildQueryOptions(selectedType.value),
+      crawlIfEmpty: true,
+    },
   )
 }
 
 let skipNextTypeWatch = false
+let skipNextRouteBvidWatch = false
 
 function reloadDanmaku() {
   if (activeBvid.value) {
@@ -344,6 +368,10 @@ watch(selectedType, () => {
 // 从视频列表或分析页跳转过来时，默认切回“视频信息”并自动查询地址栏携带的 BV 号。
 watch(() => route.query.bvid, (bvid) => {
   if (route.path !== '/video') {
+    return
+  }
+  if (skipNextRouteBvidWatch) {
+    skipNextRouteBvidWatch = false
     return
   }
 
@@ -436,9 +464,18 @@ onActivated(() => {
           :disabled="loading"
         />
         <button type="submit" :disabled="loading">
-          查询
+          {{ searchButtonText }}
         </button>
       </form>
+      <button
+        v-if="crawling"
+        type="button"
+        class="query-button query-button--danger"
+        @click="handleStopCrawl"
+      >
+        <Square :size="14" aria-hidden="true" />
+        <span>停止采集</span>
+      </button>
     </div>
 
     <div
@@ -510,6 +547,7 @@ onActivated(() => {
       :columns="columns"
       :rows="rows"
       :loading="loading && rows.length === 0"
+      :loading-more="loadingMore"
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"
       :fixed-layout="isVideoInfo"

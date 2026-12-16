@@ -24,4 +24,8 @@ export {
   getVideoAnalysis,
   getVideoFull,
   stopVideoAnalysis,
+  crawlVideoInfo,
+  crawlVideoComments,
+  crawlVideoDanmaku,
+  crawlVideoSubtitles,
 } from './video'
