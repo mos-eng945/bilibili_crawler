@@ -23,21 +23,29 @@
 
 ## 本地运行
 
-首次运行先安装依赖：
+后端采用 Node.js（Fastify，ESM）提供全部 HTTP 接口、JWT/Argon2 鉴权、MySQL 读写与任务控制，并通过独立 Python 子进程调用 `../bilibili` 采集模块与 `workers/python_bridge.py` 分析模块。
+
+首次运行先安装 Node.js 与 Python 依赖：
 
 ```powershell
-cd C:\course\data\bilibili_recommend
+cd bilibili_recommend
+npm install
 python -m pip install -r requirements.txt
 ```
 
-然后执行一键启动脚本：
+启动 Fastify 后端（默认监听 `http://127.0.0.1:8000`）：
 
 ```powershell
-python start.py
+npm start
 ```
 
-`start.py` 只负责启动 FastAPI 后端，不再执行全量导入或分析。如果使用 conda
-环境，先执行 `conda activate <环境名>`。
+开发模式支持热重启：
+
+```powershell
+npm run dev
+```
+
+后端启动时会自动校验并创建所需 MySQL 数据表，不再执行全量导入或分析。如果使用 conda 环境，先执行 `conda activate <环境名>`，也可通过 `PYTHON_EXECUTABLE` 指定 Python 可执行文件路径。
 
 视频数据采用单视频按需处理：调用
 `GET /api/videos/{bvid}/full` 时，先检查 `videos` 是否存在该 BV 号，并统计数据库中

@@ -7,4 +7,16 @@ __pycache__/
 
 # Local secrets
 .env
+.env.*
+!.env.example
 
+# Runtime state and workspaces
+user_workspaces/
+database/.pipeline_state.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# Node dependencies
+node_modules/

@@ -101,7 +101,7 @@ const columns = computed(() => {
     }
     if (
       selectedCategory.value !== 'search'
-      && column.key === 'score_detail'
+      && column.key === 'popularity'
     ) {
       continue
     }
@@ -154,13 +154,20 @@ function handleSubmitSearch() {
   return handleSearch({ recordHistory: true })
 }
 
+function hasActiveTaskForCategory(category) {
+  if (!appliedFilters.value || appliedFilters.value.type !== category) {
+    return false
+  }
+  return loading.value || hasResult.value
+}
+
 function handleFilterChange() {
   if (selectedCategory.value === 'all') {
     handleSearch()
     return
   }
 
-  if (activeSearchInput.value.trim()) {
+  if (hasActiveTaskForCategory(selectedCategory.value) && activeSearchInput.value.trim()) {
     handleSearch()
   }
 }
@@ -179,29 +186,12 @@ function handleResetDuration() {
   }
 }
 
-function formatDetailScore(value) {
+function formatPopularityScore(value) {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) {
     return '-'
   }
   return `${Math.round(numeric * 100)}`
-}
-
-function applyCategorySelection(category) {
-  if (!VALID_CATEGORIES.has(category)) {
-    return
-  }
-
-  if (selectedCategory.value !== category) {
-    overviewStore.selectCategory(category)
-    resetVideoResult()
-
-    if (category === 'all') {
-      handleSearch()
-    } else if (activeSearchInput.value.trim()) {
-      handleSearch()
-    }
-  }
 }
 
 const loadedStatusText = computed(() => {
@@ -222,22 +212,91 @@ function retryLoadCategories() {
   return overviewStore.loadCategories({ force: true })
 }
 
-watch(
-  () => route.query.type,
-  (nextType) => {
-    if (route.path !== '/overview') {
+function parseRouteMid(rawMid) {
+  let candidate = rawMid
+  if (Array.isArray(candidate)) {
+    candidate = candidate[0]
+  }
+  if (candidate === null || candidate === undefined) {
+    return ''
+  }
+
+  const trimmed = String(candidate).trim()
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) <= 0) {
+    return ''
+  }
+
+  return trimmed
+}
+
+function syncRouteQuery() {
+  if (route.path !== '/overview') {
+    return
+  }
+
+  const nextMid = parseRouteMid(route.query.mid)
+  let nextCategory = ''
+  if (nextMid) {
+    nextCategory = 'up'
+  } else if (typeof route.query.type === 'string' && VALID_CATEGORIES.has(route.query.type)) {
+    nextCategory = route.query.type
+  }
+
+  if (nextCategory && selectedCategory.value !== nextCategory) {
+    overviewStore.selectCategory(nextCategory)
+  }
+
+  if (nextMid && upMidQuery.value !== nextMid) {
+    upMidQuery.value = nextMid
+  }
+
+  // “全部”页默认展示数据库列表，首次进入或条件变化时加载。
+  if (selectedCategory.value === 'all') {
+    const nextSignature = buildQuerySignature()
+    if (nextSignature === lastQuerySignature && hasActiveTaskForCategory('all')) {
       return
     }
-    if (typeof nextType === 'string' && VALID_CATEGORIES.has(nextType)) {
-      applyCategorySelection(nextType)
+    resetVideoResult()
+    handleSearch()
+    return
+  }
+
+  // “推荐”与“UP 主”点进去不自动查询；仅当存在当前标签的查询任务或结果时保持状态。
+  if (hasActiveTaskForCategory(selectedCategory.value)) {
+    if (
+      selectedCategory.value === 'up'
+      && nextMid
+      && appliedFilters.value
+      && appliedFilters.value.text !== nextMid
+    ) {
+      resetVideoResult()
+      lastQuerySignature = ''
     }
+    return
+  }
+
+  // 从其他标签切换过来时清空上一标签的旧列表，等待用户手动点击查询。
+  if (hasResult.value || loading.value || error.value) {
+    resetVideoResult()
+    lastQuerySignature = ''
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    syncRouteQuery()
   },
 )
 
 onMounted(() => {
   overviewStore.loadCategories()
 
-  if (typeof route.query.type === 'string' && VALID_CATEGORIES.has(route.query.type)) {
+  const initialMid = parseRouteMid(route.query.mid)
+  if (initialMid) {
+    overviewStore.selectCategory('up')
+    upMidQuery.value = initialMid
+  } else if (typeof route.query.type === 'string' && VALID_CATEGORIES.has(route.query.type)) {
     overviewStore.selectCategory(route.query.type)
   } else if (!VALID_CATEGORIES.has(selectedCategory.value)) {
     overviewStore.selectCategory('all')
@@ -245,23 +304,12 @@ onMounted(() => {
 
   if (selectedCategory.value === 'all') {
     handleSearch()
-  } else if (activeSearchInput.value.trim()) {
-    handleSearch()
   }
 })
 
-// 页面被 KeepAlive 缓存后再次激活时，仅当外部修改了筛选条件才重新请求。
+// 页面被 KeepAlive 缓存后再次激活时，先同步路由参数，仅在条件变化时重新请求。
 onActivated(() => {
-  const nextSignature = buildQuerySignature()
-  if (nextSignature === lastQuerySignature) {
-    return
-  }
-
-  if (selectedCategory.value === 'all') {
-    handleSearch()
-  } else if (activeSearchInput.value.trim()) {
-    handleSearch()
-  }
+  syncRouteQuery()
 })
 </script>
 
@@ -324,18 +372,17 @@ onActivated(() => {
       :rows="rows"
       :loading="loading"
       :loading-more="loadingMore"
+      :searchable="selectedCategory !== 'search'"
       empty-text="暂无查询结果"
       @reach-bottom="handleReachBottom"
     >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
       </template>
-      <template #cell-score_detail="{ row }">
-        <div v-if="row.detail" class="score-detail">
-          <span class="score-detail__item">热度 {{ formatDetailScore(row.detail.popularity) }}</span>
-          <span class="score-detail__item">弹幕 {{ formatDetailScore(row.detail.sentiment) }}</span>
-          <span class="score-detail__item">评论 {{ formatDetailScore(row.detail.comment_quality) }}</span>
-        </div>
+      <template #cell-popularity="{ row }">
+        <span v-if="row.detail" class="popularity-score">
+          {{ formatPopularityScore(row.detail.popularity) }}
+        </span>
         <span v-else>-</span>
       </template>
       <template #cell-actions="{ row }">
@@ -353,18 +400,13 @@ onActivated(() => {
 </template>
 
 <style scoped>
-.score-detail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.score-detail__item {
+.popularity-score {
+  display: inline-block;
   padding: 2px 7px;
   color: var(--overview-muted);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   background: var(--overview-surface);
   border: 1px solid var(--overview-border);

@@ -1,6 +1,6 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { LoaderCircle } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { LoaderCircle, Search, X } from '@lucide/vue'
 
 // 表格只负责展示列、记录和状态，数据请求由页面管理。
 const props = defineProps({
@@ -17,6 +17,8 @@ const props = defineProps({
   estimatedRowHeight: { type: Number, default: 46 },
   overscan: { type: Number, default: 8 },
   bottomThreshold: { type: Number, default: 180 },
+  searchable: { type: Boolean, default: true },
+  searchPlaceholder: { type: String, default: '在当前表格中搜索关键词' },
 })
 
 const emit = defineEmits(['reach-bottom'])
@@ -27,6 +29,11 @@ const scrollTop = ref(0)
 const viewportHeight = ref(600)
 const lockedColumnWidths = ref(null)
 const lockedTableWidth = ref(0)
+const tableSearchKeyword = ref('')
+const debouncedSearchKeyword = ref('')
+const tableSearchInputId = useId()
+
+let searchDebounceTimer = null
 
 let scrollFrameId = null
 let resizeObserver = null
@@ -40,20 +47,130 @@ const columnCount = computed(() => {
   return count
 })
 
+const normalizedSearchTokens = computed(() => {
+  const trimmed = debouncedSearchKeyword.value.trim().toLowerCase()
+  if (!trimmed) {
+    return []
+  }
+
+  const rawTokens = trimmed.split(/\s+/)
+  const tokens = []
+  for (const token of rawTokens) {
+    if (token) {
+      tokens.push(token)
+    }
+  }
+  return tokens
+})
+
+const isFiltering = computed(() => {
+  return normalizedSearchTokens.value.length > 0
+})
+
+function stringifyFieldValue(value) {
+  if (value === null || value === undefined || value === '') {
+    return ''
+  }
+  if (Array.isArray(value)) {
+    return value.join(' ')
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
+// 预构建每行的规范化搜索文本索引，仅在数据源或列结构变更时计算一次，避免每次按键重复序列化。
+const indexedRowTexts = computed(() => {
+  if (!props.searchable) {
+    return []
+  }
+
+  const searchableKeys = []
+  for (const column of props.columns) {
+    if (column.key !== 'actions') {
+      searchableKeys.push(column.key)
+    }
+  }
+
+  const texts = new Array(props.rows.length)
+  for (let rowIndex = 0; rowIndex < props.rows.length; rowIndex += 1) {
+    const row = props.rows[rowIndex]
+    if (!row || typeof row !== 'object') {
+      texts[rowIndex] = ''
+      continue
+    }
+
+    const parts = []
+    for (const key of searchableKeys) {
+      const text = stringifyFieldValue(row[key])
+      if (text) {
+        parts.push(text)
+      }
+    }
+
+    if (row.detail && typeof row.detail === 'object') {
+      parts.push(stringifyFieldValue(row.detail))
+    }
+
+    texts[rowIndex] = parts.join(' ').toLowerCase()
+  }
+
+  return texts
+})
+
+const filteredRows = computed(() => {
+  if (!props.searchable || !isFiltering.value) {
+    return props.rows
+  }
+
+  const tokens = normalizedSearchTokens.value
+  const texts = indexedRowTexts.value
+  const matched = []
+
+  for (let index = 0; index < props.rows.length; index += 1) {
+    const haystack = texts[index] || ''
+    let allMatched = true
+    for (const token of tokens) {
+      if (!haystack.includes(token)) {
+        allMatched = false
+        break
+      }
+    }
+    if (allMatched) {
+      matched.push(props.rows[index])
+    }
+  }
+
+  return matched
+})
+
+function clearTableSearch() {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  tableSearchKeyword.value = ''
+  debouncedSearchKeyword.value = ''
+}
+
 const statusText = computed(() => {
   if (props.loading) {
     return '加载中…'
+  }
+  if (isFiltering.value && props.rows.length > 0) {
+    return `未找到包含“${tableSearchKeyword.value.trim()}”的记录`
   }
   return props.emptyText
 })
 
 // 数据量超过阈值时自动启用虚拟滚动，仅渲染可视区域附近的行以降低 DOM 数量。
 const isVirtual = computed(() => {
-  return props.rows.length > props.virtualThreshold
+  return filteredRows.value.length > props.virtualThreshold
 })
 
 const visibleRange = computed(() => {
-  const total = props.rows.length
+  const total = filteredRows.value.length
   if (!isVirtual.value) {
     return {
       start: 0,
@@ -82,7 +199,7 @@ const visibleRows = computed(() => {
   const slice = []
   for (let index = start; index < end; index += 1) {
     slice.push({
-      row: props.rows[index],
+      row: filteredRows.value[index],
       index,
     })
   }
@@ -199,7 +316,13 @@ function updateViewportHeight() {
 
 function checkReachBottom() {
   const container = scrollContainerRef.value
-  if (!container || props.rows.length === 0 || props.loading || props.loadingMore) {
+  if (
+    !container
+    || props.rows.length === 0
+    || props.loading
+    || props.loadingMore
+    || isFiltering.value
+  ) {
     return
   }
 
@@ -230,6 +353,9 @@ function handleScroll() {
 watch(
   [columnSignature, () => props.rows.length > 0],
   ([nextSignature, hasRows], [prevSignature]) => {
+    if (nextSignature !== prevSignature) {
+      clearTableSearch()
+    }
     if (!hasRows || nextSignature !== prevSignature) {
       clearLockedColumns()
     }
@@ -239,6 +365,27 @@ watch(
   },
   { immediate: true },
 )
+
+watch(tableSearchKeyword, (nextValue) => {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+
+  if (!nextValue.trim()) {
+    debouncedSearchKeyword.value = ''
+  } else {
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null
+      debouncedSearchKeyword.value = nextValue
+    }, 60)
+  }
+
+  scrollTop.value = 0
+  if (scrollContainerRef.value) {
+    scrollContainerRef.value.scrollTop = 0
+  }
+})
 
 // 数据量跨过阈值启用虚拟滚动时，立即同步当前滚动位置，避免可视区域跳回顶部造成卡顿。
 watch(isVirtual, (enabled) => {
@@ -284,6 +431,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
   if (scrollFrameId !== null) {
     window.cancelAnimationFrame(scrollFrameId)
     scrollFrameId = null
@@ -311,6 +462,32 @@ function formatValue(value) {
 <template>
   <div class="data-table-shell" :class="{ 'is-loading': loading }" :aria-busy="loading || loadingMore">
     <div v-if="loading" class="data-table-progress" aria-hidden="true"></div>
+
+    <div v-if="searchable" class="data-table-toolbar" role="search">
+      <div class="data-table-search">
+        <Search :size="15" aria-hidden="true" />
+        <label class="sr-only" :for="tableSearchInputId">{{ searchPlaceholder }}</label>
+        <input
+          :id="tableSearchInputId"
+          v-model="tableSearchKeyword"
+          type="search"
+          :placeholder="searchPlaceholder"
+          :disabled="loading && rows.length === 0"
+        />
+        <button
+          v-if="tableSearchKeyword"
+          type="button"
+          class="data-table-search__clear"
+          aria-label="清空表格搜索关键词"
+          @click="clearTableSearch"
+        >
+          <X :size="14" aria-hidden="true" />
+        </button>
+      </div>
+      <span v-if="isFiltering" class="data-table-search__count" role="status">
+        匹配 {{ filteredRows.length }} / 共 {{ rows.length }} 条
+      </span>
+    </div>
 
     <div
       ref="scrollContainerRef"
@@ -350,7 +527,7 @@ function formatValue(value) {
               </div>
             </td>
           </tr>
-          <tr v-else-if="rows.length === 0">
+          <tr v-else-if="filteredRows.length === 0">
             <td class="empty-state" :colspan="columnCount">
               <p role="status">{{ statusText }}</p>
             </td>
@@ -402,6 +579,7 @@ function formatValue(value) {
   position: relative;
   display: flex;
   flex: none;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
   contain: layout style;
@@ -409,6 +587,81 @@ function formatValue(value) {
   border: 1px solid var(--overview-border, var(--border));
   border-radius: var(--radius-lg, 16px);
   box-shadow: var(--shadow-card);
+}
+
+.data-table-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--overview-surface, #f8fafc);
+  border-bottom: 1px solid var(--overview-border, var(--border));
+}
+
+.data-table-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(320px, 100%);
+  height: 34px;
+  padding: 0 10px;
+  color: var(--overview-muted, #64748b);
+  background: var(--overview-panel, #ffffff);
+  border: 1px solid var(--overview-border-strong, rgba(15, 23, 42, 0.14));
+  border-radius: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.data-table-search:focus-within {
+  border-color: var(--overview-accent, #fb7299);
+  box-shadow: 0 0 0 3px var(--overview-accent-soft, rgba(251, 114, 153, 0.14));
+}
+
+.data-table-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  color: var(--overview-text, #0f172a);
+  font-size: 13px;
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.data-table-search input::placeholder {
+  color: var(--overview-faint, #94a3b8);
+}
+
+.data-table-search__clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--overview-muted, #64748b);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.data-table-search__clear:hover {
+  color: var(--overview-text, #0f172a);
+  background: var(--overview-surface-hover, #f1f5fb);
+}
+
+.data-table-search__count {
+  color: var(--overview-muted, #64748b);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .data-table-progress {

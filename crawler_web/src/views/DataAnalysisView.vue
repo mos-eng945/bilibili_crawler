@@ -213,6 +213,7 @@ onBeforeUnmount(() => {
       :rows="rows"
       :loading="loading"
       :show-row-numbers="false"
+      :searchable="false"
       fixed-layout
       empty-text="输入 BV 号查询已收录的分析结果"
     >

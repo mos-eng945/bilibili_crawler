@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Search, Square } from '@lucide/vue'
 import BvidLink from '@/components/BvidLink.vue'
 import DataTable from '@/components/DataTable.vue'
+import UpMidLink from '@/components/UpMidLink.vue'
 import VideoCoverThumbnail from '@/components/VideoCoverThumbnail.vue'
 import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
 import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
@@ -398,7 +399,7 @@ watch(() => route.query.bvid, (bvid) => {
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
     recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
-    queryVideo(trimmedBvid, 'info')
+    queryVideo(trimmedBvid, 'info', { crawlIfEmpty: true })
   }
 }, { immediate: true })
 
@@ -424,7 +425,7 @@ onActivated(() => {
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
     recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
-    queryVideo(trimmedBvid, 'info')
+    queryVideo(trimmedBvid, 'info', { crawlIfEmpty: true })
   }
 })
 </script>
@@ -550,14 +551,19 @@ onActivated(() => {
       :loading-more="loadingMore"
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"
+      :searchable="!isVideoInfo"
       :fixed-layout="isVideoInfo"
       @reach-bottom="handleReachBottom"
     >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
       </template>
+      <template #cell-mid="{ value }">
+        <UpMidLink :mid="value" />
+      </template>
       <template #cell-value="{ row, value }">
         <BvidLink v-if="row.key === 'bvid'" :bvid="value" />
+        <UpMidLink v-else-if="row.key === 'mid'" :mid="value" />
         <VideoCoverThumbnail
           v-else-if="row.key === 'cover_url'"
           :src="value"

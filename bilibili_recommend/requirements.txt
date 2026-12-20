@@ -1,9 +1,5 @@
-fastapi
-uvicorn[standard]
 pymysql>=1.1.0
 sqlmodel
-argon2-cffi
-PyJWT
 scikit-learn
 PyYAML
 jieba

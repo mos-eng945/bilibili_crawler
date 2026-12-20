@@ -57,6 +57,31 @@ async function crawlVideoByType(bvid, type, signal) {
   throw new Error('不支持的视频采集类型')
 }
 
+// 判断视频详情是否仅包含列表导入的简略信息（缺少分区和互动统计）。
+function isIncompleteVideoInfo(data) {
+  if (!data || typeof data !== 'object') {
+    return true
+  }
+
+  const tid = Number(data.tid || 0)
+  const partitionName = String(data.partition_name || '').trim()
+  const likeCount = Number(data.like_count || 0)
+  const coinCount = Number(data.coin_count || 0)
+  const favoriteCount = Number(data.favorite_count || 0)
+
+  if (
+    tid === 0
+    && !partitionName
+    && likeCount === 0
+    && coinCount === 0
+    && favoriteCount === 0
+  ) {
+    return true
+  }
+
+  return false
+}
+
 export function useVideoQuery() {
   // 接口返回的大列表与详情对象整体替换，使用 shallowRef 避免深度响应式代理开销。
   const video = shallowRef(null)
@@ -168,6 +193,15 @@ export function useVideoQuery() {
 
       if (activeRequest !== request) {
         return
+      }
+
+      if (
+        allowCrawl
+        && !shouldCrawl
+        && type === 'info'
+        && isIncompleteVideoInfo(data)
+      ) {
+        shouldCrawl = true
       }
 
       if (
