@@ -1,0 +1,8 @@
+scikit-learn
+PyYAML
+jieba
+snownlp
+numpy
+sentence-transformers
+playwright
+protobuf>=6.31.1,<7

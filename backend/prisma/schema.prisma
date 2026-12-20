@@ -1,0 +1,213 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            BigInt    @id @default(autoincrement())
+  username      String    @unique @db.VarChar(20)
+  password_hash String    @db.VarChar(255)
+  avatar        String    @default("") @db.VarChar(512)
+  created_at    DateTime? @default(now()) @db.DateTime(0)
+
+  @@map("users")
+}
+
+model LoginAttempt {
+  username     String    @id @db.VarChar(20)
+  fail_count   Int       @default(0)
+  locked_until DateTime? @db.DateTime(0)
+
+  @@map("login_attempts")
+}
+
+model SearchHistory {
+  id          BigInt    @id @default(autoincrement())
+  user_id     BigInt
+  keyword     String    @default("") @db.VarChar(200)
+  category_id String    @default("") @db.VarChar(64)
+  created_at  DateTime? @default(now()) @db.DateTime(0)
+
+  @@index([user_id], map: "idx_user_id")
+  @@map("search_history")
+}
+
+model Video {
+  bvid             String    @id @db.VarChar(32)
+  title            String?   @db.Text
+  description      String?   @db.Text
+  mid              BigInt?   @default(0)
+  published_at     DateTime? @db.DateTime(0)
+  duration_seconds Int?      @default(0)
+  tid              Int?      @default(0)
+  partition_name   String?   @default("") @db.VarChar(64)
+  cover_url        String?   @default("") @db.VarChar(512)
+  view_count       BigInt?   @default(0)
+  like_count       BigInt?   @default(0)
+  coin_count       BigInt?   @default(0)
+  favorite_count   BigInt?   @default(0)
+  share_count      BigInt?   @default(0)
+  reply_count      BigInt?   @default(0)
+  danmaku_count    BigInt?   @default(0)
+  updated_at       DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@index([mid], map: "idx_mid")
+  @@index([partition_name], map: "idx_partition")
+  @@map("videos")
+}
+
+model UpInfo {
+  mid            BigInt    @id
+  up_name        String?   @default("") @db.VarChar(255)
+  face_url       String?   @default("") @db.VarChar(512)
+  follower_count BigInt?   @default(0)
+  updated_at     DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@map("up_info")
+}
+
+model VideoTag {
+  id   BigInt @id @default(autoincrement())
+  bvid String @db.VarChar(32)
+  tag  String @db.VarChar(255)
+
+  @@unique([bvid, tag], map: "uk_bvid_tag")
+  @@index([tag], map: "idx_tag")
+  @@map("video_tags")
+}
+
+model Danmaku {
+  id        BigInt    @id
+  bvid      String    @db.VarChar(32)
+  cid       BigInt?   @default(0)
+  time_text String?   @default("") @db.VarChar(32)
+  weight    Int?      @default(1)
+  content   String?   @db.Text
+  hash      String?   @default("") @db.VarChar(64)
+  send_time DateTime? @db.DateTime(0)
+  pool      Int?      @default(0)
+
+  @@index([bvid], map: "idx_bvid")
+  @@index([bvid, cid], map: "idx_bvid_cid")
+  @@index([bvid, cid, time_text], map: "idx_danmaku_bvid_cid_time")
+  @@map("danmaku")
+}
+
+model Comment {
+  rpid        BigInt    @id
+  bvid        String    @db.VarChar(32)
+  mid         BigInt?   @default(0)
+  user_name   String?   @default("") @db.VarChar(255)
+  user_level  Int?      @default(0)
+  sex         String?   @default("") @db.VarChar(16)
+  vip         Int?      @default(0) @db.TinyInt
+  message     String?   @db.Text
+  ctime_text  String?   @default("") @db.VarChar(64)
+  ctime       DateTime? @db.DateTime(0)
+  like_count  BigInt?   @default(0)
+  reply_count BigInt?   @default(0)
+  state       Int?      @default(0)
+  ip_location String?   @default("") @db.VarChar(64)
+  image_urls  String?   @db.Text
+
+  @@index([bvid], map: "idx_bvid")
+  @@index([bvid, rpid], map: "idx_comments_bvid_rpid")
+  @@map("comments")
+}
+
+model Subtitle {
+  id            BigInt   @id @default(autoincrement())
+  bvid          String   @db.VarChar(32)
+  cid           BigInt?  @default(0)
+  page          Int?     @default(0)
+  language      String   @default("") @db.VarChar(32)
+  language_name String   @default("") @db.VarChar(64)
+  start_time    Decimal? @default(0) @db.Decimal(12, 3)
+  end_time      Decimal? @default(0) @db.Decimal(12, 3)
+  content       String?  @db.Text
+
+  @@unique([bvid, cid, page, language, start_time], map: "uk_subtitle")
+  @@index([bvid], map: "idx_bvid")
+  @@index([bvid, cid, page, start_time], map: "idx_subtitles_bvid_order")
+  @@map("subtitles")
+}
+
+model VideoCategory {
+  id          BigInt @id @default(autoincrement())
+  bvid        String @db.VarChar(32)
+  category_id String @db.VarChar(64)
+  score       Int?   @default(0)
+
+  @@unique([bvid, category_id], map: "uk_bvid_category")
+  @@index([category_id], map: "idx_category")
+  @@map("video_categories")
+}
+
+model VideoText {
+  bvid       String    @id @db.VarChar(32)
+  video_text String?   @db.Text
+  updated_at DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@map("video_texts")
+}
+
+model VideoScore {
+  bvid            String    @id @db.VarChar(32)
+  popularity      Float?    @db.Double
+  sentiment       Float?    @db.Double
+  comment_quality Float?    @db.Double
+  danmaku_count   Int?      @default(0)
+  comment_count   Int?      @default(0)
+  subtitle_count  Int?      @default(0)
+  keywords        String?   @db.Text
+  category_hint   String?   @db.VarChar(64)
+  updated_at      DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@map("video_scores")
+}
+
+model VideoEmbedding {
+  bvid       String    @id @db.VarChar(32)
+  embedding  Bytes?    @db.Blob
+  dimension  Int?      @default(0)
+  updated_at DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@map("video_embeddings")
+}
+
+model RecommendSearchVideo {
+  id                  BigInt    @id @default(autoincrement())
+  query_keyword       String    @db.VarChar(200)
+  bilibili_order      Int?      @default(0)
+  bvid                String    @db.VarChar(32)
+  title               String?   @db.Text
+  description         String?   @db.Text
+  mid                 BigInt?   @default(0)
+  up_name             String?   @default("") @db.VarChar(255)
+  partition_name      String?   @default("") @db.VarChar(64)
+  tags                String?   @db.Text
+  duration_seconds    Int?      @default(0)
+  cover_url           String?   @default("") @db.VarChar(512)
+  view_count          BigInt?   @default(0)
+  like_count          BigInt?   @default(0)
+  comment_count       BigInt?   @default(0)
+  favorite_count      BigInt?   @default(0)
+  danmaku_count       BigInt?   @default(0)
+  published_at        String?   @default("") @db.VarChar(64)
+  sentiment           Float?    @default(0) @db.Double
+  comment_quality     Float?    @default(0) @db.Double
+  comprehensive_score Float?    @default(0) @db.Double
+  category_ids        String?   @default("") @db.VarChar(512)
+  created_at          DateTime? @default(now()) @db.DateTime(0)
+
+  @@index([query_keyword], map: "idx_search_keyword")
+  @@index([bvid], map: "idx_search_bvid")
+  @@index([query_keyword, comprehensive_score(sort: Desc), bilibili_order], map: "idx_rsv_kw_score")
+  @@index([query_keyword, view_count(sort: Desc), bilibili_order], map: "idx_rsv_kw_view")
+  @@index([query_keyword, bilibili_order], map: "idx_rsv_kw_order")
+  @@map("recommend_search_videos")
+}

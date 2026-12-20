@@ -1,54 +1,56 @@
 # Bilibili Crawler
 
-本仓库包含 Bilibili 数据采集工具的 Python 后端与 Web 前端。
+本仓库包含 Bilibili 数据采集工具、Fastify 推荐后端与 Web 前端。
 
 ## 目录结构
 
 | 目录 | 作用 |
 | --- | --- |
-| `bilibili/` | Python 命令行与 Qt 图形界面采集工具 |
-| `bilibili_recommend/` | Fastify 推荐后端与单视频 Python 分析桥接 |
-| `crawler_web/` | Vue 3 + Vite Web 前端 |
+| `crawler/` | Python 命令行与 Qt 图形界面采集工具 |
+| `backend/` | Fastify + Prisma 推荐后端与纯计算 Python NLP 桥接 |
+| `frontend/` | Vue 3 + Vite Web 前端 |
 
 ## Python 采集工具
 
 ```powershell
-cd bilibili
+cd crawler
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[gui]"
 ```
 
-详细说明见 [`bilibili/README.md`](bilibili/README.md)。
+详细说明见 [`crawler/README.md`](crawler/README.md)。
 
 ## 推荐后端
 
-需要 Node.js 22.18+ 或 24.12+，并使用已安装 `bilibili_recommend/requirements.txt`
+需要 Node.js 22.18+ 或 24.12+，并使用已安装 `backend/requirements.txt`
 依赖的 Python 环境：
 
 ```powershell
-cd bilibili_recommend
+cd backend
 npm ci
+npm run prisma:generate
 npm start
 ```
 
-Python 路径可在 `bilibili_recommend/database/.env` 中通过
-`PYTHON_EXECUTABLE` 指定，例如：
+数据库连接与 Python 路径均在 `backend/.env` 中配置（模板见
+`backend/.env.example`），例如：
 
 ```text
-PYTHON_EXECUTABLE=C:\Anaconda\envs\aaaa\python.exe
+PYTHON_EXECUTABLE=D:\miniconda3\envs\playwright_env\python.exe
 ```
 
-开发模式可使用 `npm run dev`，后端默认监听 `http://127.0.0.1:8000`。
+如需同步表结构到 MySQL，可执行 `npm run prisma:push`。开发模式可使用
+`npm run dev`，后端默认监听 `http://127.0.0.1:8000`。
 
 ## Web 前端
 
 需要 Node.js 22.18+ 或 24.12+：
 
 ```powershell
-cd crawler_web
+cd frontend
 npm ci
 npm run dev
 ```
 
-详细说明见 [`crawler_web/README.md`](crawler_web/README.md)。
+详细说明见 [`frontend/README.md`](frontend/README.md)。
