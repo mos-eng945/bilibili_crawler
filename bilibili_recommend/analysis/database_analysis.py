@@ -120,27 +120,35 @@ def analyze_danmaku(bvid, session):
 
 
 def comment_quality(message, like_count):
-    """根据文本长度、点赞、信息量和垃圾惩罚计算评论质量分。"""
+    """根据文本长度、点赞、信息量和垃圾惩罚计算评论质量分。
+
+    长度和点赞采用对数归一化，避免普通短评论被过度压低；结果按理论
+    满分 0.9 归一化到 0 到 1。
+    """
     text = message or ""
-    length_score = min(len(text) / 50.0, 1.0)
-    like_score = min(like_count / 20.0, 1.0)
+    if not text.strip():
+        return 0.0
+
+    likes = max(0, int(like_count or 0))
+    length_score = min(math.log10(len(text) + 1) / 1.7, 1.0)
+    like_score = min(math.log10(likes + 1) / 1.3, 1.0)
     info_words = {
         "为什么", "怎么", "如何", "请问", "建议", "注意", "总结",
         "知识点", "公式", "概念", "讲解", "学到", "推导",
     }
     question_words = {"为什么", "怎么", "如何", "请问", "吗", "?", "？"}
     spam_words = {"加微信", "加群", "QQ", "链接", "http", "广告", "兼职"}
-    info_score = 1.0 if any(word in text for word in info_words) else 0.5
-    question_score = 1.0 if any(word in text for word in question_words) else 0.0
+    info_score = 1.0 if any(word in text for word in info_words) else 0.6
+    question_score = 1.0 if any(word in text for word in question_words) else 0.2
     spam_penalty = 1.0 if any(word in text for word in spam_words) else 0.0
-    score = (
+    raw_score = (
         0.30 * length_score
         + 0.20 * like_score
         + 0.25 * info_score
         + 0.15 * question_score
-        - 0.10 * spam_penalty
+        - 0.15 * spam_penalty
     )
-    return max(0.0, min(score, 1.0))
+    return max(0.0, min(raw_score / 0.90, 1.0))
 
 
 def analyze_comments(bvid, session):

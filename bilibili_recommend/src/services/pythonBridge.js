@@ -30,6 +30,8 @@ let daemonProcess = null
 let daemonReqSeq = 0
 /** @type {Map<number, { resolve: Function, reject: Function, timer: NodeJS.Timeout, actionLabel: string }>} */
 const daemonPending = new Map()
+/** @type {Map<string, number>} */
+const daemonActiveByCancelKey = new Map()
 
 /**
  * 清理常驻 Python 桥接进程，并将所有未完成请求标记失败。
@@ -38,6 +40,12 @@ const daemonPending = new Map()
 function failAllDaemonPending(reason) {
   for (const [reqId, entry] of daemonPending.entries()) {
     clearTimeout(entry.timer)
+    if (
+      entry.cancelKey
+      && daemonActiveByCancelKey.get(entry.cancelKey) === reqId
+    ) {
+      daemonActiveByCancelKey.delete(entry.cancelKey)
+    }
     entry.reject(new HttpError(502, `${entry.actionLabel}失败：${reason}`))
     daemonPending.delete(reqId)
   }
@@ -110,6 +118,12 @@ function ensurePythonDaemon() {
 
     clearTimeout(entry.timer)
     daemonPending.delete(reqId)
+    if (
+      entry.cancelKey
+      && daemonActiveByCancelKey.get(entry.cancelKey) === reqId
+    ) {
+      daemonActiveByCancelKey.delete(entry.cancelKey)
+    }
     entry.resolve(parsed)
   })
 
@@ -136,7 +150,7 @@ function ensurePythonDaemon() {
  * 预热常驻 Python 桥接进程（服务启动时后台调用，首次业务请求零冷启动等待）。
  */
 export function warmupPythonDaemon() {
-  callPythonDaemon('ping', {}, '桥接预热').catch(() => {
+  callPythonDaemon('warmup', {}, '桥接预热').catch(() => {
     // 预热失败不阻断服务启动，后续请求会按需重试。
   })
 }
@@ -147,7 +161,11 @@ export function warmupPythonDaemon() {
  * @param {Record<string, any>} payload
  * @param {string} actionLabel
  */
-function callPythonDaemon(action, payload, actionLabel) {
+function callPythonDaemon(action, payload, actionLabel, cancelKey = null) {
+  if (cancelKey && cancelFlags.get(cancelKey) === true) {
+    return Promise.reject(new HttpError(409, '分析已停止', 'cancelled'))
+  }
+
   const child = ensurePythonDaemon()
   const timeoutMs = Math.max(1000, Math.round(PYTHON_CONFIG.timeoutSeconds * 1000))
   daemonReqSeq += 1
@@ -155,8 +173,26 @@ function callPythonDaemon(action, payload, actionLabel) {
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
+      if (!daemonPending.has(reqId)) {
+        return
+      }
       daemonPending.delete(reqId)
+      if (
+        cancelKey
+        && daemonActiveByCancelKey.get(cancelKey) === reqId
+      ) {
+        daemonActiveByCancelKey.delete(cancelKey)
+      }
       reject(new HttpError(502, `${actionLabel}超时（${PYTHON_CONFIG.timeoutSeconds} 秒）`))
+      const process = daemonProcess
+      if (process) {
+        daemonProcess = null
+        failAllDaemonPending(`${actionLabel}超时，桥接进程已重启`)
+        terminateChildProcess(process)
+        if (action !== 'warmup') {
+          warmupPythonDaemon()
+        }
+      }
     }, timeoutMs)
 
     daemonPending.set(reqId, {
@@ -164,7 +200,11 @@ function callPythonDaemon(action, payload, actionLabel) {
       reject,
       timer,
       actionLabel,
+      cancelKey,
     })
+    if (cancelKey) {
+      daemonActiveByCancelKey.set(cancelKey, reqId)
+    }
 
     try {
       child.stdin.write(
@@ -174,6 +214,12 @@ function callPythonDaemon(action, payload, actionLabel) {
     } catch (error) {
       clearTimeout(timer)
       daemonPending.delete(reqId)
+      if (
+        cancelKey
+        && daemonActiveByCancelKey.get(cancelKey) === reqId
+      ) {
+        daemonActiveByCancelKey.delete(cancelKey)
+      }
       reject(new HttpError(502, `${actionLabel}写入失败：${error.message}`))
     }
   })
@@ -256,6 +302,25 @@ export function cancelVideoCrawl(bvid) {
   if (child && child.exitCode === null && !child.killed) {
     terminateChildProcess(child)
     return true
+  }
+
+  const daemonReqId = daemonActiveByCancelKey.get(key)
+  if (daemonReqId !== undefined) {
+    const entry = daemonPending.get(daemonReqId)
+    if (entry) {
+      clearTimeout(entry.timer)
+      daemonPending.delete(daemonReqId)
+      daemonActiveByCancelKey.delete(key)
+      entry.reject(new HttpError(409, '分析已停止', 'cancelled'))
+      const process = daemonProcess
+      if (process) {
+        daemonProcess = null
+        failAllDaemonPending('桥接进程已取消并重启')
+        terminateChildProcess(process)
+        warmupPythonDaemon()
+      }
+      return true
+    }
   }
 
   return false
@@ -599,6 +664,42 @@ export async function persistCrawlResult(bvid, requestedParts, includeInfo, resu
 }
 
 /**
+ * 在同一个 Python 事务进程中完成单视频采集入库和分析。
+ */
+export async function persistAndAnalyzeInPython(
+  bvid,
+  requestedParts,
+  includeInfo,
+  result,
+) {
+  const actionLabel = `视频 ${bvid} 入库分析`
+  const response = await callPythonDaemon(
+    'persist_and_analyze',
+    {
+      bvid,
+      requested_parts: requestedParts,
+      include_info: includeInfo,
+      result,
+    },
+    actionLabel,
+    videoCancelKey(bvid),
+  )
+
+  if (!response || !response.ok) {
+    let message = `${actionLabel}失败`
+    if (response && typeof response.error === 'string' && response.error) {
+      message = response.error
+    }
+    throw new HttpError(500, message)
+  }
+
+  if (Array.isArray(response.persisted)) {
+    return response.persisted
+  }
+  return []
+}
+
+/**
  * 把 UP 主信息和视频列表写入数据库。
  */
 export async function persistUpVideos(payload) {
@@ -610,12 +711,21 @@ export async function persistUpVideos(payload) {
  * @param {string} bvid
  */
 export async function analyzeVideoInPython(bvid) {
-  return callPythonBridge(
+  const actionLabel = `视频 ${bvid} 分析`
+  const response = await callPythonDaemon(
     'analyze_video',
     { bvid },
-    `视频 ${bvid} 分析`,
+    actionLabel,
     videoCancelKey(bvid),
   )
+  if (!response || !response.ok) {
+    let message = `${actionLabel}失败`
+    if (response && typeof response.error === 'string' && response.error) {
+      message = response.error
+    }
+    throw new HttpError(500, message)
+  }
+  return response
 }
 
 /**

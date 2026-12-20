@@ -242,10 +242,10 @@ const CREATE_TABLE_STATEMENTS = [
     cover_url VARCHAR(512) DEFAULT '',
     view_count BIGINT DEFAULT 0,
     like_count BIGINT DEFAULT 0,
+    comment_count BIGINT DEFAULT 0,
     favorite_count BIGINT DEFAULT 0,
     danmaku_count BIGINT DEFAULT 0,
     published_at VARCHAR(64) DEFAULT '',
-    popularity DOUBLE DEFAULT 0,
     sentiment DOUBLE DEFAULT 0,
     comment_quality DOUBLE DEFAULT 0,
     comprehensive_score DOUBLE DEFAULT 0,
@@ -261,11 +261,6 @@ const PERFORMANCE_INDEXES = [
     table: 'recommend_search_videos',
     name: 'idx_rsv_kw_score',
     columns: '(query_keyword, comprehensive_score DESC, bilibili_order ASC)',
-  },
-  {
-    table: 'recommend_search_videos',
-    name: 'idx_rsv_kw_popularity',
-    columns: '(query_keyword, popularity DESC, bilibili_order ASC)',
   },
   {
     table: 'recommend_search_videos',
@@ -326,6 +321,62 @@ async function ensurePerformanceIndexes(db) {
 }
 
 /**
+ * 迁移旧版推荐搜索缓存表：补充评论量并移除已经废弃的旧热度字段。
+ * @param {import('mysql2/promise').Pool} db
+ */
+async function ensureRecommendSearchColumns(db) {
+  const [commentColumns] = await db.execute(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'recommend_search_videos'
+       AND column_name = 'comment_count'
+     LIMIT 1`,
+  )
+  if (!Array.isArray(commentColumns) || commentColumns.length === 0) {
+    try {
+      await db.execute(
+        `ALTER TABLE recommend_search_videos
+         ADD COLUMN comment_count BIGINT DEFAULT 0 AFTER like_count`,
+      )
+      // 旧缓存没有评论量，清空一次让下次查询重新抓取并生成新评分。
+      await db.execute('DELETE FROM recommend_search_videos')
+    } catch (error) {
+      // 并发启动时若另一实例已经完成迁移，忽略重复列错误。
+      if (!error || error.code !== 'ER_DUP_FIELDNAME') {
+        throw error
+      }
+    }
+  }
+
+  const [popularityColumns] = await db.execute(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'recommend_search_videos'
+       AND column_name = 'popularity'
+     LIMIT 1`,
+  )
+  if (!Array.isArray(popularityColumns) || popularityColumns.length === 0) {
+    return
+  }
+
+  const [popularityIndexes] = await db.execute(
+    `SELECT 1 FROM information_schema.statistics
+     WHERE table_schema = DATABASE()
+       AND table_name = 'recommend_search_videos'
+       AND index_name = 'idx_rsv_kw_popularity'
+     LIMIT 1`,
+  )
+  if (Array.isArray(popularityIndexes) && popularityIndexes.length > 0) {
+    await db.execute(
+      'ALTER TABLE recommend_search_videos DROP INDEX idx_rsv_kw_popularity',
+    )
+  }
+  await db.execute(
+    'ALTER TABLE recommend_search_videos DROP COLUMN popularity',
+  )
+}
+
+/**
  * 启动时确保系统所需的全部数据表及高频查询索引均已存在。
  */
 export async function ensureTables() {
@@ -333,5 +384,6 @@ export async function ensureTables() {
   for (const sql of CREATE_TABLE_STATEMENTS) {
     await db.execute(sql)
   }
+  await ensureRecommendSearchColumns(db)
   await ensurePerformanceIndexes(db)
 }

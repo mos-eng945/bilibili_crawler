@@ -10,7 +10,7 @@ import {
   clearCancelToken,
   computeRelevanceInPython,
   crawlVideo,
-  persistCrawlResult,
+  persistAndAnalyzeInPython,
   raiseIfCancelled,
   resetCancelToken,
   videoCancelKey,
@@ -397,21 +397,15 @@ export async function crawlSinglePart(rawBvid, part) {
     try {
       const hadVideo = await videoExists(bvid)
       const crawlResult = await crawlVideo(bvid, [part])
+      throwIfPartErrors(crawlResult.errors)
       const includeInfo = part === 'info' || !hadVideo
-      const savedParts = await persistCrawlResult(
+      const savedParts = await persistAndAnalyzeInPython(
         bvid,
         [part],
         includeInfo,
         crawlResult,
       )
-      throwIfPartErrors(crawlResult.errors)
-
-      const existsAfterPersist = await videoExists(bvid)
-      if (savedParts.length > 0 && existsAfterPersist) {
-        raiseIfCancelled(cancelKey)
-        await analyzeVideoInPython(bvid)
-        raiseIfCancelled(cancelKey)
-      }
+      raiseIfCancelled(cancelKey)
 
       return savedParts
     } finally {
@@ -441,13 +435,14 @@ async function getVideoAnalysisSummary(bvid, query) {
     0.3 * analysis.sentiment +
     0.3 * analysis.comment_quality
 
-  let relevanceScore = 0.0
+  let relevanceScore = null
   if (query) {
     relevanceScore = await computeRelevanceInPython(bvid, query)
   }
 
   return {
-    relevance_score: roundNumber(relevanceScore, 4),
+    relevance_score:
+      relevanceScore === null ? null : roundNumber(relevanceScore, 4),
     comprehensive_score: roundNumber(comprehensiveScore, 4),
   }
 }
@@ -479,17 +474,13 @@ export async function getFullVideo(rawBvid, query = null) {
 
       if (!hasVideo || allContentEmpty) {
         const crawlResult = await crawlVideo(bvid, RAW_PARTS)
-        const persisted = await persistCrawlResult(
+        throwIfPartErrors(crawlResult.errors)
+        const persisted = await persistAndAnalyzeInPython(
           bvid,
           RAW_PARTS,
           true,
           crawlResult,
         )
-        if (Array.isArray(crawlResult.errors) && crawlResult.errors.length > 0) {
-          throwIfPartErrors(crawlResult.errors)
-        }
-        raiseIfCancelled(cancelKey)
-        await analyzeVideoInPython(bvid)
         raiseIfCancelled(cancelKey)
         for (const item of persisted) {
           crawled.push(item)

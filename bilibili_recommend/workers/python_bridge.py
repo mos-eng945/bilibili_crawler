@@ -30,7 +30,6 @@ for module_dir in (REPO_DIR, DATABASE_DIR, ANALYSIS_DIR):
     sys.path.insert(0, str(module_dir))
 
 import build_video_categories as category_builder  # noqa: E402
-import build_video_embeddings as embedding_builder  # noqa: E402
 import build_video_texts as text_builder  # noqa: E402
 import database_analysis  # noqa: E402
 import import_video_files  # noqa: E402
@@ -150,42 +149,66 @@ def get_cached_classifier():
     return _CLASSIFIER_CACHE
 
 
+def persist_crawl_into_session(session, bvid, requested_parts, include_info, result):
+    """把采集结果写入当前数据库事务，不在这里提交。"""
+    parts_data = result.get("parts") or {}
+    persisted = []
+    info_data = parts_data.get("info") or {}
+    info_path = info_data.get("path")
+    if info_path and ("info" in requested_parts or include_info):
+        import_videos.import_video_info(Path(info_path), session)
+        persisted.append("info")
+
+    if "comments" in requested_parts and "comments" in parts_data:
+        paths = (parts_data.get("comments") or {}).get("paths") or []
+        if not paths:
+            raise RuntimeError("评论采集未生成 CSV 文件")
+        import_video_files.import_comments(Path(paths[0]), bvid, session)
+        persisted.append("comments")
+
+    if "danmaku" in requested_parts and "danmaku" in parts_data:
+        paths = (parts_data.get("danmaku") or {}).get("paths") or []
+        for file_path in paths:
+            import_video_files.import_danmaku(Path(file_path), bvid, session)
+        persisted.append("danmaku")
+
+    if "subtitles" in requested_parts and "subtitles" in parts_data:
+        paths = (parts_data.get("subtitles") or {}).get("paths") or []
+        for file_path in paths:
+            import_video_files.import_subtitle(Path(file_path), bvid, session)
+        persisted.append("subtitles")
+    return persisted
+
+
+def analyze_video_into_session(session, bvid):
+    """在当前数据库事务中完成单视频评分、文本和分类。"""
+    video = session.get(Video, bvid)
+    if not video:
+        raise RuntimeError(f"视频 {bvid} 尚未入库，无法分析")
+    database_analysis.analyze_bvid(bvid, session)
+    session.flush()
+    text_builder.build_bvid(bvid, session)
+    session.flush()
+    category_builder.build_bvid(bvid, session)
+    session.flush()
+
+
 def handle_persist_crawl(payload):
     """把单视频采集生成的 CSV 文件事务性写入 MySQL。"""
     bvid = payload.get("bvid") or ""
     requested_parts = payload.get("requested_parts") or []
     include_info = bool(payload.get("include_info"))
     result = payload.get("result") or {}
-    parts_data = result.get("parts") or {}
 
-    persisted = []
     session = get_session()
     try:
-        info_data = parts_data.get("info") or {}
-        info_path = info_data.get("path")
-        if info_path and ("info" in requested_parts or include_info):
-            import_videos.import_video_info(Path(info_path), session)
-            persisted.append("info")
-
-        if "comments" in requested_parts and "comments" in parts_data:
-            paths = (parts_data.get("comments") or {}).get("paths") or []
-            if not paths:
-                raise RuntimeError("评论采集未生成 CSV 文件")
-            import_video_files.import_comments(Path(paths[0]), bvid, session)
-            persisted.append("comments")
-
-        if "danmaku" in requested_parts and "danmaku" in parts_data:
-            paths = (parts_data.get("danmaku") or {}).get("paths") or []
-            for file_path in paths:
-                import_video_files.import_danmaku(Path(file_path), bvid, session)
-            persisted.append("danmaku")
-
-        if "subtitles" in requested_parts and "subtitles" in parts_data:
-            paths = (parts_data.get("subtitles") or {}).get("paths") or []
-            for file_path in paths:
-                import_video_files.import_subtitle(Path(file_path), bvid, session)
-            persisted.append("subtitles")
-
+        persisted = persist_crawl_into_session(
+            session,
+            bvid,
+            requested_parts,
+            include_info,
+            result,
+        )
         session.commit()
         return {"ok": True, "persisted": persisted}
     except Exception as exc:
@@ -194,6 +217,36 @@ def handle_persist_crawl(payload):
             "ok": False,
             "error_code": "persist_failed",
             "error": f"视频 {bvid} 数据入库失败：{type(exc).__name__}: {exc}",
+        }
+    finally:
+        session.close()
+
+
+def handle_persist_and_analyze(payload):
+    """在同一事务中完成采集入库和单视频分析，取消时整体回滚。"""
+    bvid = payload.get("bvid") or ""
+    requested_parts = payload.get("requested_parts") or []
+    include_info = bool(payload.get("include_info"))
+    result = payload.get("result") or {}
+
+    session = get_session()
+    try:
+        persisted = persist_crawl_into_session(
+            session,
+            bvid,
+            requested_parts,
+            include_info,
+            result,
+        )
+        analyze_video_into_session(session, bvid)
+        session.commit()
+        return {"ok": True, "persisted": persisted}
+    except Exception as exc:
+        session.rollback()
+        return {
+            "ok": False,
+            "error_code": "persist_analyze_failed",
+            "error": f"视频 {bvid} 入库分析失败：{type(exc).__name__}: {exc}",
         }
     finally:
         session.close()
@@ -248,7 +301,7 @@ def handle_persist_up(payload):
 
 
 def handle_analyze_video(payload):
-    """为单个已入库视频执行评分、文本、分类和语义向量构建。"""
+    """为单个已入库视频执行评分、文本和分类。"""
     bvid = payload.get("bvid") or ""
     session = get_session()
     try:
@@ -261,12 +314,7 @@ def handle_analyze_video(payload):
             }
 
         try:
-            database_analysis.analyze_bvid(bvid, session)
-            session.flush()
-            text_builder.build_bvid(bvid, session)
-            session.flush()
-            category_builder.build_bvid(bvid, session)
-            session.flush()
+            analyze_video_into_session(session, bvid)
             session.commit()
         except Exception as exc:
             session.rollback()
@@ -275,16 +323,6 @@ def handle_analyze_video(payload):
                 "error_code": "analysis_failed",
                 "error": f"视频 {bvid} 分析失败：{type(exc).__name__}: {exc}",
             }
-
-        try:
-            embedded = embedding_builder.build_bvid(bvid, session) is not None
-            if embedded:
-                session.commit()
-            else:
-                session.rollback()
-        except Exception as exc:
-            session.rollback()
-            print(f"视频 {bvid} 语义向量生成失败，保留 TF-IDF 回退：{exc}")
 
         return {"ok": True}
     finally:
@@ -377,22 +415,61 @@ def get_cached_embedding_model(model_name):
     return model
 
 
-def compute_embedding_similarity(query, bvid, model_name, session):
-    """使用预存语义向量计算单视频与查询词的相关度，不可用时返回 None。"""
+def calibrate_embedding_score(
+    raw_score,
+    score_min=0.40,
+    score_max=0.80,
+):
+    """把 BGE 余弦相似度校准到 0 到 1，拉开相关与不相关视频的差距。"""
+    clamped = max(0.0, min(float(raw_score), 1.0))
+    if score_max <= score_min:
+        return clamped
+    calibrated = (clamped - score_min) / (score_max - score_min)
+    return max(0.0, min(calibrated, 1.0))
+
+
+def compute_embedding_similarity(
+    query,
+    bvid,
+    model_name,
+    session,
+    score_min=0.40,
+    score_max=0.80,
+):
+    """使用或补建视频语义向量，再计算并校准查询词相关度。"""
     model = get_cached_embedding_model(model_name)
     if model is None:
-        return None
-
-    row = session.get(VideoEmbedding, bvid)
-    if not row or not row.embedding:
         return None
 
     try:
         import numpy as np
 
-        vector = np.frombuffer(row.embedding, dtype="float32")
-        if row.dimension and len(vector) != int(row.dimension):
-            return None
+        row = session.get(VideoEmbedding, bvid)
+        vector = None
+        if row and row.embedding:
+            candidate = np.frombuffer(row.embedding, dtype="float32")
+            if not row.dimension or len(candidate) == int(row.dimension):
+                vector = candidate
+
+        if vector is None:
+            text_row = session.get(VideoText, bvid)
+            if not text_row or not text_row.video_text:
+                return None
+            video_embedding = model.encode(
+                [text_row.video_text],
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+            )
+            if video_embedding.ndim == 2:
+                video_embedding = video_embedding[0]
+            vector = video_embedding.astype("float32")
+            if not row:
+                row = VideoEmbedding()
+                session.add(row)
+            row.bvid = bvid
+            row.embedding = vector.tobytes()
+            row.dimension = int(vector.shape[0])
+            session.commit()
 
         query_embedding = model.encode(
             [query],
@@ -402,12 +479,12 @@ def compute_embedding_similarity(query, bvid, model_name, session):
         if query_embedding.ndim == 2:
             query_embedding = query_embedding[0]
 
-        score = float(np.dot(query_embedding, vector))
-        if score < 0.0:
-            score = 0.0
-        if score > 1.0:
-            score = 1.0
-        return score
+        raw_score = float(np.dot(query_embedding, vector))
+        return calibrate_embedding_score(
+            raw_score,
+            score_min=score_min,
+            score_max=score_max,
+        )
     except Exception as exc:
         print(f"查询向量生成失败，回退到 TF-IDF：{exc}")
         return None
@@ -460,11 +537,25 @@ def handle_compute_relevance(payload):
                 "model_name",
                 "BAAI/bge-small-zh-v1.5",
             )
+            try:
+                score_min = float(
+                    similarity_config.get("embedding_score_min", 0.40)
+                )
+            except (TypeError, ValueError):
+                score_min = 0.40
+            try:
+                score_max = float(
+                    similarity_config.get("embedding_score_max", 0.80)
+                )
+            except (TypeError, ValueError):
+                score_max = 0.80
             score = compute_embedding_similarity(
                 query,
                 bvid,
                 model_name,
                 session,
+                score_min=score_min,
+                score_max=score_max,
             )
 
         if score is None:
@@ -482,6 +573,8 @@ def dispatch_request(request):
 
     if action == "persist_crawl":
         return handle_persist_crawl(payload)
+    if action == "persist_and_analyze":
+        return handle_persist_and_analyze(payload)
     if action == "persist_up":
         return handle_persist_up(payload)
     if action == "analyze_video":
@@ -492,6 +585,16 @@ def dispatch_request(request):
         return handle_compute_relevance(payload)
     if action == "ping":
         return {"ok": True, "pong": True}
+    if action == "warmup":
+        recommend_config = load_yaml_file(RECOMMEND_CONFIG_FILE)
+        similarity_config = recommend_config.get("similarity") or {}
+        if similarity_config.get("method", "tfidf") == "embedding":
+            model_name = similarity_config.get(
+                "model_name",
+                "BAAI/bge-small-zh-v1.5",
+            )
+            get_cached_embedding_model(model_name)
+        return {"ok": True, "warmed": True}
 
     return {
         "ok": False,
@@ -505,6 +608,12 @@ def run_daemon():
     # 启动时预热 jieba 与分类器索引，让首次请求即可毫秒级响应。
     jieba.initialize()
     get_cached_classifier()
+    try:
+        from snownlp import SnowNLP
+
+        SnowNLP("测试文本").sentiments
+    except Exception:
+        pass
 
     for raw_line in sys.stdin:
         line = raw_line.strip()

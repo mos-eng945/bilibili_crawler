@@ -1,4 +1,4 @@
-import { ref, shallowRef } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { getCategories } from '@/api'
 import { DEFAULT_RECOMMEND_WEIGHTS } from '@/config/recommendOptions'
@@ -12,6 +12,13 @@ export const useOverviewStore = defineStore('overview', () => {
   const sortBy = ref('score')
   const durationPreset = ref('all')
   const recommendWeights = ref({ ...DEFAULT_RECOMMEND_WEIGHTS })
+
+  // 旧版推荐页的 popularity 排序已并入 score，避免旧状态让下拉框显示为空。
+  watch(sortBy, (value) => {
+    if (value === 'popularity') {
+      sortBy.value = 'score'
+    }
+  })
 
   // 学习方向下拉选项，跨页面复用以减少重复请求。
   const learningCategories = shallowRef([])

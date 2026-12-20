@@ -224,6 +224,10 @@ class RecommendSearchVideo(SQLModel, table=True):
         default=0,
         sa_column=Column(BigInteger, default=0),
     )
+    comment_count: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, default=0),
+    )
     favorite_count: int = Field(
         default=0,
         sa_column=Column(BigInteger, default=0),
@@ -233,7 +237,6 @@ class RecommendSearchVideo(SQLModel, table=True):
         sa_column=Column(BigInteger, default=0),
     )
     published_at: str = Field(default="", max_length=64)
-    popularity: float = Field(default=0.0)
     sentiment: float = Field(default=0.0)
     comment_quality: float = Field(default=0.0)
     comprehensive_score: float = Field(default=0.0)

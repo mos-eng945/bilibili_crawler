@@ -14,6 +14,7 @@ import {
   verifyPassword,
 } from '../src/security.js'
 import { classifyQueryInPython, closePythonDaemon } from '../src/services/pythonBridge.js'
+import { calculateSearchComprehensiveScore } from '../src/services/recommendService.js'
 import { calculatePopularity, roundNumber } from '../src/services/videoService.js'
 
 describe('security 与评分核心逻辑', () => {
@@ -44,6 +45,42 @@ describe('security 与评分核心逻辑', () => {
     const high = calculatePopularity(1000000, 50000, 60000, 10000)
     assert.equal(low, 0)
     assert.equal(roundNumber(high, 4), 1)
+  })
+
+  it('推荐搜索综合评分使用五项搜索指标且评论量参与计算', () => {
+    const emptyScore = calculateSearchComprehensiveScore({
+      view_count: 0,
+      like_count: 0,
+      comment_count: 0,
+      favorite_count: 0,
+      danmaku_count: 0,
+    })
+    assert.equal(emptyScore, 0)
+
+    const maxScore = calculateSearchComprehensiveScore({
+      view_count: 1000000,
+      like_count: 25000,
+      comment_count: 1000,
+      favorite_count: 50000,
+      danmaku_count: 10000,
+    })
+    assert.equal(roundNumber(maxScore, 4), 1)
+
+    const baseItem = {
+      view_count: 10000,
+      like_count: 200,
+      favorite_count: 300,
+      danmaku_count: 1000,
+    }
+    const withoutComments = calculateSearchComprehensiveScore({
+      ...baseItem,
+      comment_count: 0,
+    })
+    const withComments = calculateSearchComprehensiveScore({
+      ...baseItem,
+      comment_count: 1000,
+    })
+    assert.equal(roundNumber(withComments - withoutComments, 4), 0.1)
   })
 })
 
@@ -156,6 +193,23 @@ describe('Fastify HTTP 路由与参数校验', () => {
     })
     assert.equal(res.statusCode, 400)
     assert.deepEqual(res.json(), { detail: 'duration_min 不能大于 duration_max' })
+  })
+
+  it('POST /api/recommend 不再接受旧的 popularity 排序', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recommend',
+      payload: {
+        query: 'Python',
+        filters: {
+          sort_by: 'popularity',
+        },
+      },
+    })
+    assert.equal(res.statusCode, 422)
+    assert.deepEqual(res.json(), {
+      detail: 'sort_by 只支持 score、relevance、view 或 time',
+    })
   })
 
   it('GET /api/up/:mid/videos 校验非法 MID 返回 422', async () => {

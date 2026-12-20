@@ -5,9 +5,49 @@
 import { formatDateTime, getPool } from '../db.js'
 import { HttpError } from '../errors.js'
 import { fetchAllBilibiliSearchVideos } from './pythonBridge.js'
-import { calculatePopularity, roundNumber } from './videoService.js'
+import { roundNumber } from './videoService.js'
 
 let searchTableLockChain = Promise.resolve()
+
+/**
+ * 计算推荐关键词结果的综合评分。
+ * 五项指标都直接来自 B 站关键词搜索接口，不依赖 video_scores。
+ * 播放、评论和弹幕按对数归一化，点赞和收藏按互动率归一化。
+ * @param {Record<string, unknown>} item
+ * @returns {number}
+ */
+export function calculateSearchComprehensiveScore(item) {
+  const view = Math.max(0, Number.parseInt(String(item.view_count || 0), 10) || 0)
+  const like = Math.max(0, Number.parseInt(String(item.like_count || 0), 10) || 0)
+  const comment = Math.max(
+    0,
+    Number.parseInt(String(item.comment_count || 0), 10) || 0,
+  )
+  const favorite = Math.max(
+    0,
+    Number.parseInt(String(item.favorite_count || 0), 10) || 0,
+  )
+  const danmaku = Math.max(
+    0,
+    Number.parseInt(String(item.danmaku_count || 0), 10) || 0,
+  )
+
+  const viewScore = Math.min(Math.log10(view + 1) / 6.0, 1.0)
+  const likeScore =
+    view > 0 ? Math.min((like / view) * 40, 1.0) : 0
+  const commentScore = Math.min(Math.log10(comment + 1) / 3.0, 1.0)
+  const favoriteScore =
+    view > 0 ? Math.min((favorite / view) * 20, 1.0) : 0
+  const danmakuScore = Math.min(Math.log10(danmaku + 1) / 4.0, 1.0)
+
+  return (
+    0.35 * viewScore +
+    0.20 * likeScore +
+    0.10 * commentScore +
+    0.20 * favoriteScore +
+    0.15 * danmakuScore
+  )
+}
 
 /**
  * 对 recommend_search_videos 的表替换操作加进程内串行锁，避免并发覆盖冲突。
@@ -103,37 +143,11 @@ export function searchItemMatchesCategory(item, categoryId, categories) {
 }
 
 /**
- * 为全部 B 站搜索结果计算基础热度、综合分和分类标识。
+ * 为全部 B 站搜索结果计算热度和分类标识。
  * @param {Array<Record<string, any>>} items
  * @param {Array<Record<string, any>>} categories
  */
 export async function scoreSearchItems(items, categories) {
-  const bvids = []
-  for (const item of items) {
-    if (item && item.bvid) {
-      bvids.push(item.bvid)
-    }
-  }
-
-  /** @type {Map<string, { sentiment: number, comment_quality: number }>} */
-  const scoreMap = new Map()
-  if (bvids.length > 0) {
-    const db = getPool()
-    const placeholders = bvids.map(() => '?').join(', ')
-    const [scoreRows] = await db.execute(
-      `SELECT bvid, sentiment, comment_quality FROM video_scores WHERE bvid IN (${placeholders})`,
-      bvids,
-    )
-    if (Array.isArray(scoreRows)) {
-      for (const row of scoreRows) {
-        scoreMap.set(row.bvid, {
-          sentiment: Number(row.sentiment || 0.0),
-          comment_quality: Number(row.comment_quality || 0.0),
-        })
-      }
-    }
-  }
-
   const scoredRows = []
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index]
@@ -145,26 +159,17 @@ export async function scoreSearchItems(items, categories) {
     const durationSeconds = toPlainInt(item.duration_seconds)
     const viewCount = toPlainInt(item.view_count)
     const likeCount = toPlainInt(item.like_count)
+    const commentCount = toPlainInt(item.comment_count)
     const favoriteCount = toPlainInt(item.favorite_count)
     const danmakuCount = toPlainInt(item.danmaku_count)
 
-    const popularity = calculatePopularity(
-      viewCount,
-      likeCount,
-      favoriteCount,
-      danmakuCount,
-    )
-
-    let sentiment = 0.0
-    let commentQuality = 0.0
-    const scoreRow = scoreMap.get(bvid)
-    if (scoreRow) {
-      sentiment = scoreRow.sentiment
-      commentQuality = scoreRow.comment_quality
-    }
-
-    const comprehensiveScore =
-      0.4 * popularity + 0.3 * sentiment + 0.3 * commentQuality
+    const comprehensiveScore = calculateSearchComprehensiveScore({
+      view_count: viewCount,
+      like_count: likeCount,
+      comment_count: commentCount,
+      favorite_count: favoriteCount,
+      danmaku_count: danmakuCount,
+    })
 
     const categoryIds = []
     for (const category of categories) {
@@ -198,12 +203,12 @@ export async function scoreSearchItems(items, categories) {
       cover_url: item.cover_url || '',
       view_count: viewCount,
       like_count: likeCount,
+      comment_count: commentCount,
       favorite_count: favoriteCount,
       danmaku_count: danmakuCount,
       published_at: item.published_at || '',
-      popularity: roundNumber(popularity, 6),
-      sentiment: roundNumber(sentiment, 6),
-      comment_quality: roundNumber(commentQuality, 6),
+      sentiment: 0.0,
+      comment_quality: 0.0,
       comprehensive_score: comprehensiveScore,
       category_ids: `,${categoryIds.join(',')},`,
     })
@@ -248,9 +253,9 @@ export async function replaceSearchTableIfNeeded(keyword, categories) {
         const insertSql = `INSERT INTO recommend_search_videos (
           query_keyword, bilibili_order, bvid, title, description, mid,
           up_name, partition_name, tags, duration_seconds, cover_url,
-          view_count, like_count, favorite_count, danmaku_count,
-          published_at, popularity, sentiment, comment_quality,
-          comprehensive_score, category_ids, created_at
+          view_count, like_count, comment_count, favorite_count, danmaku_count,
+          published_at, sentiment, comment_quality, comprehensive_score,
+          category_ids, created_at
         ) VALUES ?`
 
         const values = []
@@ -269,10 +274,10 @@ export async function replaceSearchTableIfNeeded(keyword, categories) {
             row.cover_url,
             row.view_count,
             row.like_count,
+            row.comment_count,
             row.favorite_count,
             row.danmaku_count,
             row.published_at,
-            row.popularity,
             row.sentiment,
             row.comment_quality,
             row.comprehensive_score,
@@ -333,8 +338,6 @@ export async function querySearchTable(payload, keyword) {
     orderBySql = 'view_count DESC, bilibili_order ASC'
   } else if (filters.sort_by === 'time') {
     orderBySql = 'published_at DESC, bilibili_order ASC'
-  } else if (filters.sort_by === 'popularity') {
-    orderBySql = 'popularity DESC, bilibili_order ASC'
   } else if (filters.sort_by === 'score') {
     orderBySql = 'comprehensive_score DESC, bilibili_order ASC'
   }
@@ -344,7 +347,7 @@ export async function querySearchTable(payload, keyword) {
 
   const [rows] = await db.execute(
     `SELECT bvid, title, up_name, cover_url, view_count, published_at,
-            popularity, sentiment, comment_quality, comprehensive_score
+            comprehensive_score
      FROM recommend_search_videos
      WHERE ${whereSql}
      ORDER BY ${orderBySql}
@@ -365,11 +368,6 @@ export async function querySearchTable(payload, keyword) {
         published_at: row.published_at || '',
         comprehensive_score: score,
         score,
-        detail: {
-          popularity: roundNumber(Number(row.popularity || 0), 4),
-          sentiment: roundNumber(Number(row.sentiment || 0), 4),
-          comment_quality: roundNumber(Number(row.comment_quality || 0), 4),
-        },
       })
     }
   }

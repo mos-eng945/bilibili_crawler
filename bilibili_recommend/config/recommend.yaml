@@ -5,6 +5,8 @@ similarity:
   method: embedding
   model_name: BAAI/bge-small-zh-v1.5
   fallback: tfidf
+  embedding_score_min: 0.40
+  embedding_score_max: 0.80
 
 classification:
   keyword_weight: 0.5

@@ -7,7 +7,7 @@ import { HttpError } from './errors.js'
 
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{2,19}$/
 const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/
-const ALLOWED_RECOMMEND_SORTS = new Set(['score', 'relevance', 'popularity', 'view', 'time'])
+const ALLOWED_RECOMMEND_SORTS = new Set(['score', 'relevance', 'view', 'time'])
 const ALLOWED_DANMAKU_SORTS = new Set(['time', 'weight'])
 
 /**
@@ -259,7 +259,7 @@ export function validateRecommendPayload(body, defaultWeights) {
   let sortBy = 'score'
   if (rawFilters.sort_by !== undefined && rawFilters.sort_by !== null && rawFilters.sort_by !== '') {
     if (typeof rawFilters.sort_by !== 'string' || !ALLOWED_RECOMMEND_SORTS.has(rawFilters.sort_by)) {
-      throw new HttpError(422, 'sort_by 只支持 score、relevance、popularity、view 或 time')
+      throw new HttpError(422, 'sort_by 只支持 score、relevance、view 或 time')
     }
     sortBy = rawFilters.sort_by
   }

@@ -99,13 +99,11 @@ const columns = computed(() => {
     if (selectedCategory.value === 'search' && column.key === 'view_count') {
       continue
     }
-    if (
-      selectedCategory.value !== 'search'
-      && column.key === 'popularity'
-    ) {
+    if (selectedCategory.value === 'up' && column.key === 'up_name') {
       continue
     }
-    if (selectedCategory.value === 'up' && column.key === 'up_name') {
+    if (selectedCategory.value === 'search' && column.key === 'score') {
+      visibleColumns.push({ ...column, label: '热度' })
       continue
     }
     visibleColumns.push(column)
@@ -184,14 +182,6 @@ function handleResetDuration() {
   if (searchQuery.value.trim()) {
     handleSearch()
   }
-}
-
-function formatPopularityScore(value) {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric)) {
-    return '-'
-  }
-  return `${Math.round(numeric * 100)}`
 }
 
 const loadedStatusText = computed(() => {
@@ -379,12 +369,6 @@ onActivated(() => {
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
       </template>
-      <template #cell-popularity="{ row }">
-        <span v-if="row.detail" class="popularity-score">
-          {{ formatPopularityScore(row.detail.popularity) }}
-        </span>
-        <span v-else>-</span>
-      </template>
       <template #cell-actions="{ row }">
         <VideoLinks
           :bvid="row.bvid"
@@ -400,19 +384,6 @@ onActivated(() => {
 </template>
 
 <style scoped>
-.popularity-score {
-  display: inline-block;
-  padding: 2px 7px;
-  color: var(--overview-muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  background: var(--overview-surface);
-  border: 1px solid var(--overview-border);
-  border-radius: 6px;
-}
-
 .empty-fallback {
   display: flex;
   flex-wrap: wrap;
