@@ -1,54 +1,42 @@
-# Database Import
+# 数据库目录说明
 
-后端正常运行时使用 `auth/video_pipeline.py` 的单视频导入和分析流程，爬取一个
-视频后只处理该 BV 号。下面的 `import_all.py` 和 `run_pipeline.py` 仅保留为
-历史数据维护脚本，不再由 `start.py` 自动执行。
+本目录用于保存 MySQL 表结构参考、连接配置和 Python 数据维护脚本。
 
-Import crawler output into MySQL.
+## 当前运行方式
 
-## Setup
+Fastify 后端启动时会在 `src/db.js` 中自动创建、迁移并校验运行所需的数据表，
+不需要手工先执行导入脚本。数据库连接参数从 `database/.env` 读取，示例字段见
+`.env.example`。
 
-1. Create the tables.
+项目当前采用单视频按需采集与分析流程，不再依赖全量导入或全量分析作为启动前提。
+`import_all.py`、`run_pipeline.py` 和 `schema.sql` 仅用于手工维护、参考或重建
+历史数据，不会由后端启动脚本自动执行。
 
-如果 `mysql` 命令不在 PATH 中，使用完整路径：
+## 目录内容
+
+- `schema.sql`：手工建表参考脚本。
+- `.env.example`：数据库和 Python 可执行文件配置示例。
+- `config.py`、`session.py`：Python 维护脚本使用的连接配置和会话工具。
+- `import_all.py`、`import_videos.py`、`import_video_files.py`：历史 CSV/JSON
+  数据导入脚本。
+- `build_video_texts.py`、`build_video_embeddings.py`、
+  `build_video_categories.py`：视频文本、语义向量和分类预处理脚本。
+- `run_pipeline.py`：将导入、分析、文本、向量和分类串起来的历史维护流程。
+
+## 手工执行建表脚本
+
+如果 `mysql` 命令不在 PATH 中，可以使用完整路径：
 
 ```powershell
 Get-Content schema.sql | & 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe' -u root -p
 ```
 
-也可以先把 MySQL 的 `bin` 目录加入 PATH，然后直接运行：
+安装 Python 依赖：
 
 ```powershell
-Get-Content schema.sql | mysql -u root -p
+python -m pip install -r ..\requirements.txt
 ```
 
-2. Edit `config.py` and set your MySQL password.
-
-3. Install the Python dependencies:
-
-```text
-pip install -r ..\requirements.txt
-```
-
-4. Import all data:
-
-```text
-python import_all.py
-```
-
-导入默认目录 `output`。如果需要导入其他目录，可以传入路径：
-
-```powershell
-python import_all.py "D:\另一个同学的目录\output"
-```
-
-也可以通过环境变量临时指定：
-
-```powershell
-$env:BILIBILI_OUTPUT_DIR = "D:\另一个同学的目录\output"
-python import_all.py
-```
-
-The scripts are idempotent: rerunning them updates existing rows and skips
-duplicate records.
+运行历史导入脚本前，请确认当前数据库中已有的数据和生产流程是否允许被维护脚本
+更新；这些脚本是幂等的历史维护入口，不是当前后端分析流程的一部分。
 
