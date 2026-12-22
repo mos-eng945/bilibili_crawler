@@ -225,13 +225,13 @@ export function getConfigFloat(config, section, key, defaultValue) {
 }
 
 /**
- * 读取学习方向分类和置信度阈值配置（带 mtime 内存缓存）。
- * @returns {{ categories: Array<Record<string, any>>, thresholds: Record<string, any> }}
+ * 读取学习方向分类配置（带 mtime 内存缓存）。
+ * @returns {{ categories: Array<Record<string, any>> }}
  */
 export function loadCategoriesConfig() {
   const data = readYamlCached(CATEGORIES_FILE)
   if (!data) {
-    return { categories: [], thresholds: {} }
+    return { categories: [] }
   }
 
   let categories = []
@@ -239,12 +239,7 @@ export function loadCategoriesConfig() {
     categories = data.categories
   }
 
-  let thresholds = {}
-  if (data.thresholds && typeof data.thresholds === 'object') {
-    thresholds = data.thresholds
-  }
-
-  return { categories, thresholds }
+  return { categories }
 }
 
 const DEFAULT_DEV_JWT_SECRET = 'dev-secret-key-change-me-please-32-bytes'

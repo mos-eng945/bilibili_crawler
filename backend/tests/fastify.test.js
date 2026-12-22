@@ -117,7 +117,10 @@ describe('Python 桥接子进程', () => {
   it('classify_query 可正常调用 jieba 与 TF-IDF 识别分类', async () => {
     const result = await classifyQueryInPython('Python 爬虫教程')
     assert.equal(result.ok, true)
-    assert.equal(result.category.id, 'programming')
+    assert.deepEqual(result.category, {
+      id: 'programming',
+      name: '编程开发',
+    })
     assert.ok(Array.isArray(result.candidates))
     assert.ok(result.candidates.length > 0)
   })

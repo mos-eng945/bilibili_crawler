@@ -149,16 +149,12 @@ async function fetchVideosByFilters(filters, signal, authToken) {
       recommendedCategory = {
         id: result.category.id,
         name: matchedName,
-        confidence: result.category.confidence,
-        level: result.category.level || '',
       }
     } else if (result.category && result.category.name) {
       matchedName = result.category.name
       recommendedCategory = {
         id: '',
         name: matchedName,
-        confidence: result.category.confidence,
-        level: result.category.level || '',
       }
     }
 

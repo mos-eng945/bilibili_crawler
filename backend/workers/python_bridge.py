@@ -57,7 +57,6 @@ _CLASSIFIER_CACHE = {
     "targets": None,
     "vectorizer": None,
     "target_matrix": None,
-    "thresholds": {},
     "keyword_weight": 0.5,
     "similarity_weight": 0.5,
 }
@@ -238,7 +237,6 @@ def get_cached_classifier():
 
     categories_data = load_yaml_file(CATEGORIES_FILE)
     categories = categories_data.get("categories") or []
-    thresholds = categories_data.get("thresholds") or {}
     recommend_config = load_yaml_file(RECOMMEND_CONFIG_FILE)
     classification = recommend_config.get("classification") or {}
 
@@ -268,7 +266,6 @@ def get_cached_classifier():
     _CLASSIFIER_CACHE["targets"] = targets
     _CLASSIFIER_CACHE["vectorizer"] = vectorizer
     _CLASSIFIER_CACHE["target_matrix"] = target_matrix
-    _CLASSIFIER_CACHE["thresholds"] = thresholds
     _CLASSIFIER_CACHE["keyword_weight"] = float(
         classification.get("keyword_weight", 0.5)
     )
@@ -291,8 +288,6 @@ def handle_classify_query(payload):
             "category": {
                 "id": "other",
                 "name": "其他学习",
-                "confidence": 0.0,
-                "level": "low",
             },
             "candidates": [],
         }
@@ -302,7 +297,6 @@ def handle_classify_query(payload):
 
     keyword_weight = cache["keyword_weight"]
     similarity_weight = cache["similarity_weight"]
-    thresholds = cache["thresholds"]
 
     scored = []
     query_lower = query.lower()
@@ -322,27 +316,11 @@ def handle_classify_query(payload):
 
     scored.sort(key=lambda item: item[1], reverse=True)
 
-    top_category, top_score = scored[0]
-    second_score = 0.0
-    if len(scored) > 1:
-        second_score = scored[1][1]
-
-    diff = top_score - second_score
-    high_diff = float(thresholds.get("high_confidence_diff", 0.25))
-    low_score = float(thresholds.get("low_confidence_score", 0.30))
-
-    if diff > high_diff:
-        level = "high"
-    elif top_score >= low_score:
-        level = "medium"
-    else:
-        level = "low"
+    top_category = scored[0][0]
 
     category_result = {
         "id": top_category.get("id"),
         "name": top_category.get("name"),
-        "confidence": round(top_score, 4),
-        "level": level,
     }
     candidates = []
     for cat, _ in scored[:3]:
