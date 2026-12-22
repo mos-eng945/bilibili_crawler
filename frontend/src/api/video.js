@@ -45,7 +45,12 @@ export async function getUpVideos(mid, options = {}) {
     throw new Error('请输入有效的 UP 主 MID')
   }
 
-  return requestApi(`/api/up/${upId}/videos`, {
+  let query = ''
+  if (options.refresh || options.force) {
+    query = buildQuery({ refresh: 'true' })
+  }
+
+  return requestApi(`/api/up/${upId}/videos${query}`, {
     token: resolveOptionalToken(options),
     signal: options.signal,
   })

@@ -44,6 +44,7 @@ export async function registerRecommendRoutes(app) {
             category_id: { type: 'string', description: '可选，学习方向分类 ID', example: 'programming' },
             limit: { type: 'integer', description: '每页数量（1-50）', example: 20 },
             page: { type: 'integer', description: '页码（从 1 开始）', example: 1 },
+            force: { type: 'boolean', description: '可选，传 true 时忽略缓存强制重新采集', example: false },
             weights: {
               type: 'object',
               description: '可选，评分权重配置',
@@ -112,7 +113,10 @@ export async function registerRecommendRoutes(app) {
       throw new HttpError(401, '请先登录后再使用推荐搜索')
     }
 
-    await replaceSearchTableIfNeeded(keyword, categories, userId)
+    const rawBody = request.body || {}
+    const force = Boolean(rawBody.force || rawBody.refresh)
+
+    await replaceSearchTableIfNeeded(keyword, categories, userId, { force })
     const pageResult = await querySearchTable(payload, keyword, userId)
 
     return {

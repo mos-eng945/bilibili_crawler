@@ -25,6 +25,13 @@ export async function registerUpRoutes(app) {
             mid: { type: 'string', description: 'UP 主 UID（正整数）', example: '546195' },
           },
         },
+        querystring: {
+          type: 'object',
+          additionalProperties: true,
+          properties: {
+            refresh: { type: 'string', description: '可选，传 true 时忽略缓存强制重新采集', example: 'false' },
+          },
+        },
       },
     },
     async (request) => {
@@ -43,7 +50,11 @@ export async function registerUpRoutes(app) {
         throw new HttpError(401, '请先登录后再查询 UP 主视频')
       }
 
-      await replaceUpTableIfNeeded(mid, userId)
+      const query = request.query || {}
+      const rawRefresh = String(query.refresh || query.force || '').trim().toLowerCase()
+      const force = rawRefresh === 'true' || rawRefresh === '1'
+
+      await replaceUpTableIfNeeded(mid, userId, { force })
       return queryUpTable(mid, userId)
     },
   )

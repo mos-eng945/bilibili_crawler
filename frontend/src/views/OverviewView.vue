@@ -146,13 +146,12 @@ function handleSearch(options = {}) {
     sortBy: sortBy.value,
     durationPreset: durationPreset.value,
     learningCategories: learningCategories.value,
-    recordHistory: Boolean(options.recordHistory),
+    force: Boolean(options.force),
   }, searchPlaceholder.value)
 }
 
-// 仅在用户主动提交搜索表单时记录搜索历史；改筛选、翻页、切页回显不重复记录。
 function handleSubmitSearch() {
-  return handleSearch({ recordHistory: true })
+  return handleSearch({ force: false })
 }
 
 function hasActiveTaskForCategory(category) {

@@ -49,6 +49,8 @@ const {
   loading,
   loadingMore,
   crawling,
+  backgroundCrawling,
+  backgroundCrawlBvid,
   error,
   notice,
   queried,
@@ -59,6 +61,24 @@ const {
   loadMore,
   stopCrawl,
 } = useVideoQuery()
+
+const isBackgroundCrawlingForActive = computed(() => {
+  return Boolean(
+    backgroundCrawling.value
+    && activeBvid.value
+    && backgroundCrawlBvid.value === activeBvid.value,
+  )
+})
+
+const isTableLoading = computed(() => {
+  if (loading.value && rows.value.length === 0) {
+    return true
+  }
+  if (!isVideoInfo.value && isBackgroundCrawlingForActive.value && rows.value.length === 0) {
+    return true
+  }
+  return false
+})
 
 const isVideoInfo = computed(() => selectedType.value === 'info')
 const isSubtitles = computed(() => selectedType.value === 'subtitles')
@@ -360,8 +380,13 @@ watch(selectedType, () => {
     return
   }
 
-  reset()
   const targetBvid = searchQuery.value.trim() || activeBvid.value
+  const keepBackground = Boolean(
+    targetBvid
+    && backgroundCrawling.value
+    && backgroundCrawlBvid.value === targetBvid,
+  )
+  reset({ keepBackground })
   if (targetBvid && activeBvid.value) {
     searchQuery.value = targetBvid
     activeBvid.value = targetBvid
@@ -475,7 +500,7 @@ onActivated(() => {
           </button>
         </form>
         <button
-          v-if="crawling"
+          v-if="crawling || isBackgroundCrawlingForActive"
           type="button"
           class="query-button query-button--danger"
           @click="handleStopCrawl"
@@ -555,7 +580,7 @@ onActivated(() => {
     <DataTable
       :columns="columns"
       :rows="rows"
-      :loading="loading && rows.length === 0"
+      :loading="isTableLoading"
       :loading-more="loadingMore"
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"

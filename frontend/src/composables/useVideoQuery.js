@@ -4,12 +4,14 @@ import {
   crawlVideoDanmaku,
   crawlVideoInfo,
   crawlVideoSubtitles,
+  getTasks,
   getVideo,
   getVideoComments,
   getVideoDanmaku,
   getVideoSubtitles,
   stopVideoCrawl,
 } from '@/api'
+import { pinia, useAuthStore } from '@/stores'
 
 // 按查询类型显式调用对应的接口函数，不使用字典动态映射。
 async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
@@ -89,6 +91,8 @@ export function useVideoQuery() {
   const loading = ref(false)
   const loadingMore = ref(false)
   const crawling = ref(false)
+  const backgroundCrawling = ref(false)
+  const backgroundCrawlBvid = ref('')
   const error = ref('')
   const notice = ref('')
   const queried = ref(false)
@@ -97,9 +101,145 @@ export function useVideoQuery() {
   const hasMore = computed(() => nextCursor.value !== null)
 
   let activeRequest = null
+  let backgroundPollTimer = null
+  let backgroundPollController = null
   let currentBvid = ''
   let currentType = ''
   let currentOptions = {}
+
+  function stopBackgroundPolling(clearState = false) {
+    if (backgroundPollTimer !== null) {
+      clearTimeout(backgroundPollTimer)
+      backgroundPollTimer = null
+    }
+    if (backgroundPollController) {
+      backgroundPollController.abort()
+      backgroundPollController = null
+    }
+    if (clearState) {
+      backgroundCrawling.value = false
+      backgroundCrawlBvid.value = ''
+    }
+  }
+
+  function isContentCrawlTask(task) {
+    if (!task || !task.task_type) {
+      return false
+    }
+    return (
+      task.task_type === 'crawl_content'
+      || task.task_type === 'crawl_all'
+      || task.task_type === 'crawl_comments'
+      || task.task_type === 'crawl_danmaku'
+      || task.task_type === 'crawl_subtitles'
+    )
+  }
+
+  async function syncBackgroundCrawlStatus(bvid) {
+    if (!bvid) {
+      return
+    }
+    if (backgroundCrawling.value && backgroundCrawlBvid.value === bvid) {
+      return
+    }
+
+    const authStore = useAuthStore(pinia)
+    const token = authStore.token
+    if (!token) {
+      return
+    }
+
+    try {
+      const result = await getTasks(token, {
+        bvid,
+        status: 'running',
+        limit: 10,
+      })
+      if (currentBvid !== bvid) {
+        return
+      }
+      if (result && Array.isArray(result.items)) {
+        for (const task of result.items) {
+          if (isContentCrawlTask(task)) {
+            startBackgroundPolling(bvid)
+            return
+          }
+        }
+      }
+    } catch {
+      // 状态同步失败不影响当前已加载的数据展示。
+    }
+  }
+
+  function startBackgroundPolling(bvid) {
+    stopBackgroundPolling(false)
+    backgroundCrawling.value = true
+    backgroundCrawlBvid.value = bvid
+
+    const authStore = useAuthStore(pinia)
+    const token = authStore.token
+    if (!token) {
+      return
+    }
+
+    const schedulePoll = (delayMs) => {
+      backgroundPollTimer = setTimeout(async () => {
+        backgroundPollTimer = null
+        if (!backgroundCrawling.value || backgroundCrawlBvid.value !== bvid) {
+          return
+        }
+
+        const controller = new AbortController()
+        backgroundPollController = controller
+
+        try {
+          const result = await getTasks(token, {
+            bvid,
+            status: 'running',
+            limit: 10,
+            signal: controller.signal,
+          })
+          if (backgroundPollController !== controller) {
+            return
+          }
+          backgroundPollController = null
+
+          let stillRunning = false
+          if (result && Array.isArray(result.items)) {
+            for (const task of result.items) {
+              if (isContentCrawlTask(task)) {
+                stillRunning = true
+                break
+              }
+            }
+          }
+
+          if (stillRunning) {
+            schedulePoll(2000)
+            return
+          }
+
+          backgroundCrawling.value = false
+          backgroundCrawlBvid.value = ''
+          notice.value = '评论、弹幕与字幕后台采集已完成'
+
+          // 如果用户此时正停留在评论/弹幕/字幕标签页，采集结束后自动刷新数据。
+          if (currentBvid === bvid && currentType && currentType !== 'info' && !loading.value) {
+            queryVideo(bvid, currentType, currentOptions)
+          }
+        } catch {
+          if (backgroundPollController === controller) {
+            backgroundPollController = null
+          }
+          if (backgroundCrawling.value && backgroundCrawlBvid.value === bvid) {
+            schedulePoll(3000)
+          }
+        }
+      }, delayMs)
+    }
+
+    schedulePoll(1500)
+  }
 
   function cancelActiveRequest() {
     if (activeRequest) {
@@ -108,8 +248,11 @@ export function useVideoQuery() {
     }
   }
 
-  function reset() {
+  function reset(options = {}) {
     cancelActiveRequest()
+    if (!options.keepBackground) {
+      stopBackgroundPolling(true)
+    }
     loading.value = false
     loadingMore.value = false
     crawling.value = false
@@ -156,12 +299,17 @@ export function useVideoQuery() {
       return
     }
 
-    reset()
-
     let trimmedBvid = ''
     if (typeof bvidInput === 'string') {
       trimmedBvid = bvidInput.trim()
     }
+
+    const keepBackground = Boolean(
+      trimmedBvid
+      && backgroundCrawling.value
+      && backgroundCrawlBvid.value === trimmedBvid,
+    )
+    reset({ keepBackground })
 
     if (!trimmedBvid) {
       error.value = '请输入视频 BV 号'
@@ -226,7 +374,8 @@ export function useVideoQuery() {
           return
         }
         if (crawlResp && crawlResp.background_crawl_started) {
-          notice.value = '基础信息已加载，评论、弹幕与字幕正在后台采集中（可在「任务列表」查看进度）'
+          notice.value = '基础信息已加载，评论、弹幕与字幕正在后台采集中'
+          startBackgroundPolling(trimmedBvid)
         }
         data = await fetchVideoByType(
           trimmedBvid,
@@ -253,6 +402,11 @@ export function useVideoQuery() {
       currentBvid = trimmedBvid
       currentType = type
       currentOptions = { ...options }
+
+      // 若后台已有该视频的采集任务在跑（例如刚点过详情、或从任务列表发起重采），自动衔接轮询显示加载中。
+      if (!backgroundCrawling.value || backgroundCrawlBvid.value !== trimmedBvid) {
+        syncBackgroundCrawlStatus(trimmedBvid)
+      }
     } catch (err) {
       if (activeRequest !== request || request.signal.aborted) {
         return
@@ -311,6 +465,7 @@ export function useVideoQuery() {
 
   async function stopCrawl(bvidInput) {
     cancelActiveRequest()
+    stopBackgroundPolling(true)
     loading.value = false
     loadingMore.value = false
     crawling.value = false
@@ -329,7 +484,9 @@ export function useVideoQuery() {
     }
   }
 
-  onBeforeUnmount(reset)
+  onBeforeUnmount(() => {
+    reset()
+  })
 
   return {
     video,
@@ -337,6 +494,8 @@ export function useVideoQuery() {
     loading,
     loadingMore,
     crawling,
+    backgroundCrawling,
+    backgroundCrawlBvid,
     error,
     notice,
     queried,

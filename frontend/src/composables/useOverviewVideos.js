@@ -57,7 +57,10 @@ async function fetchVideosByFilters(filters, signal, authToken) {
   }
 
   if (filters.type === 'up') {
-    const result = await getUpVideos(filters.text, { signal })
+    const result = await getUpVideos(filters.text, {
+      signal,
+      refresh: Boolean(filters.force),
+    })
     const videoList = []
     if (Array.isArray(result.videos)) {
       for (const item of result.videos) {
@@ -124,6 +127,9 @@ async function fetchVideosByFilters(filters, signal, authToken) {
 
     if (filters.weights) {
       requestPayload.weights = normalizeRecommendWeights(filters.weights)
+    }
+    if (filters.force) {
+      requestPayload.force = true
     }
 
     const result = await recommendVideos(requestPayload, {
@@ -400,7 +406,7 @@ export function useOverviewVideos() {
       durationPreset: filters.durationPreset || 'all',
       weights: copiedWeights,
       learningCategories: filters.learningCategories || [],
-      recordHistory: Boolean(filters.recordHistory),
+      force: Boolean(filters.force),
       page: 1,
     }
 
@@ -431,7 +437,7 @@ export function useOverviewVideos() {
       durationPreset: appliedFilters.value.durationPreset,
       weights: appliedFilters.value.weights,
       learningCategories: appliedFilters.value.learningCategories,
-      recordHistory: false,
+      force: false,
       page: nextPage,
     }
 
