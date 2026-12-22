@@ -1,10 +1,6 @@
 # 学习方向分类配置
 # 后续后端根据用户输入做关键词规则匹配和向量相似度分类。
 
-thresholds:
-  high_confidence_diff: 0.25   # 第一名与第二名分差大于该值视为高置信
-  low_confidence_score: 0.30   # 最高分低于该值视为低置信
-
 categories:
   - id: programming
     name: 编程开发
