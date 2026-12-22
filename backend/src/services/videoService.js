@@ -2,9 +2,12 @@
  * 单视频查询、按需采集、入库与分析编排服务。
  */
 
+import fs from 'node:fs'
 import { getPrisma, serializeRow } from '../db.js'
 import { HttpError } from '../errors.js'
 import { validateBvid } from '../validators.js'
+import { requireActiveUserCookie } from './cookieService.js'
+import { createRunningTask, finishTask } from './taskService.js'
 import {
   clearCancelToken,
   crawlVideo,
@@ -15,10 +18,11 @@ import {
 import {
   analyzeVideoWithPrisma,
   computeRelevanceWithPrisma,
-  persistAndAnalyzeWithPrisma,
+  persistCrawlResultWithPrisma,
 } from './videoPersistService.js'
 
 const RAW_PARTS = ['info', 'comments', 'danmaku', 'subtitles']
+const CONTENT_PARTS = ['comments', 'danmaku', 'subtitles']
 /** @type {Map<string, Promise<unknown>>} */
 const videoLockChains = new Map()
 
@@ -317,7 +321,7 @@ export async function getAnalysisData(bvid) {
     return null
   }
 
-  return {
+  const base = {
     bvid,
     popularity: Number(row.popularity || 0.0),
     sentiment: Number(row.sentiment || 0.0),
@@ -326,6 +330,11 @@ export async function getAnalysisData(bvid) {
     comment_count: Number(row.comment_count || 0),
     subtitle_count: Number(row.subtitle_count || 0),
     category_hint: row.category_hint,
+  }
+
+  return {
+    ...base,
+    comprehensive_score: calculateComprehensiveScore(base),
   }
 }
 
@@ -389,36 +398,302 @@ function throwIfPartErrors(errors) {
  * @param {string} part
  * @returns {Promise<{ bvid: string, persisted: string[] }>}
  */
-export async function crawlSinglePart(rawBvid, part) {
+function resolveTaskErrorStatus(error) {
+  if (error && error.code === 'cancelled') {
+    return 'cancelled'
+  }
+  return 'failed'
+}
+
+function resolveTaskErrorMessage(error) {
+  if (error && typeof error.detail === 'string' && error.detail) {
+    return error.detail
+  }
+  if (error && typeof error.message === 'string' && error.message) {
+    return error.message
+  }
+  return '任务执行失败'
+}
+
+/**
+ * 采集入库后清理本次子进程生成的临时 CSV/JSON 文件，避免 crawler/output 长期膨胀。
+ * @param {Record<string, any> | null | undefined} crawlResult
+ */
+function cleanupCrawlTempFiles(crawlResult) {
+  if (!crawlResult || typeof crawlResult !== 'object') {
+    return
+  }
+  const parts = crawlResult.parts
+  if (!parts || typeof parts !== 'object') {
+    return
+  }
+
+  const filePaths = new Set()
+  if (parts.info && typeof parts.info.path === 'string' && parts.info.path) {
+    filePaths.add(parts.info.path)
+  }
+
+  for (const partName of ['comments', 'danmaku', 'subtitles']) {
+    const partObj = parts[partName]
+    if (partObj && Array.isArray(partObj.paths)) {
+      for (const filePath of partObj.paths) {
+        if (typeof filePath === 'string' && filePath) {
+          filePaths.add(filePath)
+        }
+      }
+    }
+  }
+
+  for (const filePath of filePaths) {
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath)
+      }
+    } catch {
+      // 忽略清理失败，不影响已入库结果
+    }
+  }
+}
+
+export async function crawlSinglePart(rawBvid, part, userId = null) {
   const bvid = validateBvid(rawBvid)
   if (!RAW_PARTS.includes(part)) {
     throw new HttpError(400, `不支持的采集类型：${part}`)
   }
 
+  const userCookie = await requireActiveUserCookie(userId)
+
   const persisted = await withVideoLock(bvid, async () => {
     const cancelKey = videoCancelKey(bvid)
-    resetCancelToken(cancelKey)
+    resetCancelToken(cancelKey, userId)
+    const taskId = await createRunningTask({
+      userId,
+      bvid,
+      taskType: `crawl_${part}`,
+      message: `正在采集 ${part}`,
+    })
 
+    let crawlResult = null
     try {
       const hadVideo = await videoExists(bvid)
-      const crawlResult = await crawlVideo(bvid, [part])
+      crawlResult = await crawlVideo(bvid, [part], userCookie)
       throwIfPartErrors(crawlResult.errors)
       const includeInfo = part === 'info' || !hadVideo
-      const savedParts = await persistAndAnalyzeWithPrisma(
+      const savedParts = await persistCrawlResultWithPrisma(
         bvid,
         [part],
         includeInfo,
         crawlResult,
       )
       raiseIfCancelled(cancelKey)
+      await finishTask(taskId, {
+        status: 'succeeded',
+        message: `采集完成：${savedParts.join(', ')}`,
+      })
 
       return savedParts
+    } catch (error) {
+      await finishTask(taskId, {
+        status: resolveTaskErrorStatus(error),
+        message: '采集未完成',
+        errorMessage: resolveTaskErrorMessage(error),
+      }).catch(() => {})
+      throw error
     } finally {
+      cleanupCrawlTempFiles(crawlResult)
       clearCancelToken(cancelKey)
     }
   })
 
   return { bvid, persisted }
+}
+
+/**
+ * 一次性采集单个视频的全部原始数据（基础信息、一级评论、弹幕、字幕），不执行分析。
+ * @param {string} rawBvid
+ * @param {number | null} [userId]
+ * @returns {Promise<{ bvid: string, persisted: string[] }>}
+ */
+export async function crawlAllParts(rawBvid, userId = null) {
+  const bvid = validateBvid(rawBvid)
+  const userCookie = await requireActiveUserCookie(userId)
+
+  const persisted = await withVideoLock(bvid, async () => {
+    const cancelKey = videoCancelKey(bvid)
+    resetCancelToken(cancelKey, userId)
+    const taskId = await createRunningTask({
+      userId,
+      bvid,
+      taskType: 'crawl_all',
+      message: '正在采集视频全部原始信息',
+    })
+
+    let crawlResult = null
+    try {
+      crawlResult = await crawlVideo(bvid, RAW_PARTS, userCookie)
+      throwIfPartErrors(crawlResult.errors)
+      const savedParts = await persistCrawlResultWithPrisma(
+        bvid,
+        RAW_PARTS,
+        true,
+        crawlResult,
+      )
+      raiseIfCancelled(cancelKey)
+      await finishTask(taskId, {
+        status: 'succeeded',
+        message: `全部信息采集完成：${savedParts.join(', ')}`,
+      })
+      return savedParts
+    } catch (error) {
+      await finishTask(taskId, {
+        status: resolveTaskErrorStatus(error),
+        message: '采集未完成',
+        errorMessage: resolveTaskErrorMessage(error),
+      }).catch(() => {})
+      throw error
+    } finally {
+      cleanupCrawlTempFiles(crawlResult)
+      clearCancelToken(cancelKey)
+    }
+  })
+
+  return { bvid, persisted }
+}
+
+/**
+ * 采集单个视频的三类内容数据（评论、弹幕、字幕），不重复采集基础信息。
+ * @param {string} rawBvid
+ * @param {number | null} [userId]
+ * @returns {Promise<{ bvid: string, persisted: string[] }>}
+ */
+export async function crawlContentParts(rawBvid, userId = null) {
+  const bvid = validateBvid(rawBvid)
+  const userCookie = await requireActiveUserCookie(userId)
+
+  const persisted = await withVideoLock(bvid, async () => {
+    const cancelKey = videoCancelKey(bvid)
+    resetCancelToken(cancelKey, userId)
+    const taskId = await createRunningTask({
+      userId,
+      bvid,
+      taskType: 'crawl_content',
+      message: '正在后台采集评论、弹幕与字幕',
+    })
+
+    let crawlResult = null
+    try {
+      crawlResult = await crawlVideo(bvid, CONTENT_PARTS, userCookie)
+      throwIfPartErrors(crawlResult.errors)
+      const savedParts = await persistCrawlResultWithPrisma(
+        bvid,
+        CONTENT_PARTS,
+        false,
+        crawlResult,
+      )
+      raiseIfCancelled(cancelKey)
+      await finishTask(taskId, {
+        status: 'succeeded',
+        message: `后台采集完成：${savedParts.join(', ')}`,
+      })
+      return savedParts
+    } catch (error) {
+      await finishTask(taskId, {
+        status: resolveTaskErrorStatus(error),
+        message: '后台采集未完成',
+        errorMessage: resolveTaskErrorMessage(error),
+      }).catch(() => {})
+      throw error
+    } finally {
+      cleanupCrawlTempFiles(crawlResult)
+      clearCancelToken(cancelKey)
+    }
+  })
+
+  return { bvid, persisted }
+}
+
+/**
+ * 后台异步触发评论/弹幕/字幕采集，不阻塞当前 HTTP 响应。
+ * @param {string} rawBvid
+ * @param {number | null} [userId]
+ */
+export function triggerBackgroundContentCrawl(rawBvid, userId = null) {
+  crawlContentParts(rawBvid, userId).catch(() => {
+    // 失败或取消状态已由 crawlContentParts 写入 video_tasks，不抛出未处理异常
+  })
+}
+
+/**
+ * 基于数据库内已采集的视频数据执行或重算 NLP 分析（无需 Bilibili Cookie，不发起外网爬取）。
+ * 返回完整评分：基础热度、弹幕情感、评论质量、综合评分，以及传入 query 时的匹配度分。
+ * @param {string} rawBvid
+ * @param {string | null} [query]
+ * @param {number | null} [userId]
+ */
+export async function analyzeVideo(rawBvid, query = null, userId = null) {
+  const bvid = validateBvid(rawBvid)
+
+  await withVideoLock(bvid, async () => {
+    const cancelKey = videoCancelKey(bvid)
+    resetCancelToken(cancelKey, userId)
+    const taskId = await createRunningTask({
+      userId,
+      bvid,
+      taskType: 'analysis',
+      message: '正在执行 NLP 分析与评分计算',
+    })
+
+    try {
+      const hasVideo = await videoExists(bvid)
+      if (!hasVideo) {
+        throw new HttpError(404, '视频尚未采集入库，请先采集视频数据后再执行分析')
+      }
+
+      raiseIfCancelled(cancelKey)
+      await analyzeVideoWithPrisma(bvid)
+      raiseIfCancelled(cancelKey)
+      await finishTask(taskId, {
+        status: 'succeeded',
+        message: '视频分析完成',
+      })
+    } catch (error) {
+      await finishTask(taskId, {
+        status: resolveTaskErrorStatus(error),
+        message: '分析未完成',
+        errorMessage: resolveTaskErrorMessage(error),
+      }).catch(() => {})
+      throw error
+    } finally {
+      clearCancelToken(cancelKey)
+    }
+  })
+
+  let relevancePromise = Promise.resolve(null)
+  if (query) {
+    relevancePromise = computeRelevanceWithPrisma(bvid, query)
+  }
+
+  const [analysis, rawRelevance] = await Promise.all([
+    getAnalysisData(bvid),
+    relevancePromise,
+  ])
+
+  if (!analysis) {
+    throw new HttpError(500, '视频分析结果生成失败')
+  }
+
+  let relevanceScore = null
+  if (rawRelevance !== null) {
+    relevanceScore = roundNumber(rawRelevance, 4)
+  }
+
+  analysis.relevance_score = relevanceScore
+  analysis.comprehensive_score = calculateComprehensiveScore(analysis)
+
+  return {
+    bvid,
+    analysis,
+  }
 }
 
 /**
@@ -438,57 +713,18 @@ function calculateComprehensiveScore(analysis) {
 }
 
 /**
- * 获取单个视频完整数据；视频未入库或三类内容全为空时自动采集并分析。
+ * 纯只读获取单个视频完整数据（不触发外部爬取，也不隐式写库）。
  * @param {string} rawBvid
  * @param {string | null} query
  */
 export async function getFullVideo(rawBvid, query = null) {
   const bvid = validateBvid(rawBvid)
+  const hasVideo = await videoExists(bvid)
+  if (!hasVideo) {
+    throw new HttpError(404, '视频不存在，请先采集视频数据')
+  }
+
   const crawled = []
-
-  await withVideoLock(bvid, async () => {
-    const cancelKey = videoCancelKey(bvid)
-    resetCancelToken(cancelKey)
-
-    try {
-      const hasVideo = await videoExists(bvid)
-      let contentCounts = { comments: 0, danmaku: 0, subtitles: 0 }
-      if (hasVideo) {
-        contentCounts = await getVideoContentCounts(bvid)
-      }
-
-      const allContentEmpty =
-        contentCounts.comments === 0 &&
-        contentCounts.danmaku === 0 &&
-        contentCounts.subtitles === 0
-
-      if (!hasVideo || allContentEmpty) {
-        const crawlResult = await crawlVideo(bvid, RAW_PARTS)
-        throwIfPartErrors(crawlResult.errors)
-        const persisted = await persistAndAnalyzeWithPrisma(
-          bvid,
-          RAW_PARTS,
-          true,
-          crawlResult,
-        )
-        raiseIfCancelled(cancelKey)
-        for (const item of persisted) {
-          crawled.push(item)
-        }
-        crawled.push('analysis')
-      } else {
-        const existingAnalysis = await getAnalysisData(bvid)
-        if (!existingAnalysis) {
-          raiseIfCancelled(cancelKey)
-          await analyzeVideoWithPrisma(bvid)
-          raiseIfCancelled(cancelKey)
-          crawled.push('analysis')
-        }
-      }
-    } finally {
-      clearCancelToken(cancelKey)
-    }
-  })
 
   let relevancePromise = Promise.resolve(null)
   if (query) {

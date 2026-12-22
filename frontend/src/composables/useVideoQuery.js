@@ -8,7 +8,7 @@ import {
   getVideoComments,
   getVideoDanmaku,
   getVideoSubtitles,
-  stopVideoAnalysis,
+  stopVideoCrawl,
 } from '@/api'
 
 // 按查询类型显式调用对应的接口函数，不使用字典动态映射。
@@ -39,7 +39,7 @@ async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
 
 async function crawlVideoByType(bvid, type, signal) {
   if (type === 'info') {
-    return await crawlVideoInfo(bvid, { signal })
+    return await crawlVideoInfo(bvid, { signal, asyncRest: true })
   }
 
   if (type === 'comments') {
@@ -90,6 +90,7 @@ export function useVideoQuery() {
   const loadingMore = ref(false)
   const crawling = ref(false)
   const error = ref('')
+  const notice = ref('')
   const queried = ref(false)
   const nextCursor = ref(null)
   const availableCids = ref([])
@@ -113,6 +114,7 @@ export function useVideoQuery() {
     loadingMore.value = false
     crawling.value = false
     error.value = ''
+    notice.value = ''
     video.value = null
     records.value = []
     queried.value = false
@@ -219,9 +221,12 @@ export function useVideoQuery() {
       // 数据库暂无收录时，按需触发对应子类型的采集接口，采集完成后再按统一结构读取。
       if (shouldCrawl) {
         crawling.value = true
-        await crawlVideoByType(trimmedBvid, type, request.signal)
+        const crawlResp = await crawlVideoByType(trimmedBvid, type, request.signal)
         if (activeRequest !== request) {
           return
+        }
+        if (crawlResp && crawlResp.background_crawl_started) {
+          notice.value = '基础信息已加载，评论、弹幕与字幕正在后台采集中（可在「任务列表」查看进度）'
         }
         data = await fetchVideoByType(
           trimmedBvid,
@@ -317,7 +322,7 @@ export function useVideoQuery() {
     }
     if (targetBvid) {
       try {
-        await stopVideoAnalysis(targetBvid)
+        await stopVideoCrawl(targetBvid)
       } catch {
         // 停止接口失败时不阻塞前端恢复可操作状态。
       }
@@ -333,6 +338,7 @@ export function useVideoQuery() {
     loadingMore,
     crawling,
     error,
+    notice,
     queried,
     hasMore,
     availableCids,

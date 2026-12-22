@@ -18,26 +18,19 @@ model User {
 }
 
 model LoginAttempt {
-  username     String    @id @db.VarChar(20)
+  username     String    @db.VarChar(20)
+  ip           String    @default("") @db.VarChar(64)
   fail_count   Int       @default(0)
   locked_until DateTime? @db.DateTime(0)
 
+  @@id([username, ip])
+  @@index([ip], map: "idx_login_attempts_ip")
   @@map("login_attempts")
-}
-
-model SearchHistory {
-  id          BigInt    @id @default(autoincrement())
-  user_id     BigInt
-  keyword     String    @default("") @db.VarChar(200)
-  category_id String    @default("") @db.VarChar(64)
-  created_at  DateTime? @default(now()) @db.DateTime(0)
-
-  @@index([user_id], map: "idx_user_id")
-  @@map("search_history")
 }
 
 model Video {
   bvid             String    @id @db.VarChar(32)
+  aid              BigInt?   @default(0)
   title            String?   @db.Text
   description      String?   @db.Text
   mid              BigInt?   @default(0)
@@ -81,11 +74,12 @@ model VideoTag {
 }
 
 model Danmaku {
-  id        BigInt    @id
-  bvid      String    @db.VarChar(32)
-  cid       BigInt?   @default(0)
-  time_text String?   @default("") @db.VarChar(32)
-  weight    Int?      @default(1)
+  id           BigInt    @id
+  bvid         String    @db.VarChar(32)
+  cid          BigInt?   @default(0)
+  time_text    String?   @default("") @db.VarChar(32)
+  time_seconds Int?      @default(0)
+  weight       Int?      @default(1)
   content   String?   @db.Text
   hash      String?   @default("") @db.VarChar(64)
   send_time DateTime? @db.DateTime(0)
@@ -156,16 +150,18 @@ model VideoText {
 }
 
 model VideoScore {
-  bvid            String    @id @db.VarChar(32)
-  popularity      Float?    @db.Double
-  sentiment       Float?    @db.Double
-  comment_quality Float?    @db.Double
-  danmaku_count   Int?      @default(0)
-  comment_count   Int?      @default(0)
-  subtitle_count  Int?      @default(0)
-  keywords        String?   @db.Text
-  category_hint   String?   @db.VarChar(64)
-  updated_at      DateTime? @default(now()) @updatedAt @db.DateTime(0)
+  bvid                  String    @id @db.VarChar(32)
+  popularity            Decimal?  @db.Decimal(8, 5)
+  sentiment             Decimal?  @db.Decimal(8, 5)
+  comment_quality       Decimal?  @db.Decimal(8, 5)
+  danmaku_count         Int?      @default(0)
+  comment_count         Int?      @default(0)
+  subtitle_count        Int?      @default(0)
+  keywords              String?   @db.Text
+  category_hint         String?   @db.VarChar(64)
+  updated_at            DateTime? @default(now()) @updatedAt @db.DateTime(0)
+  tag_consistency       Decimal?  @db.Decimal(8, 5)
+  tag_consistency_level String?   @default("") @db.VarChar(16)
 
   @@map("video_scores")
 }
@@ -181,6 +177,7 @@ model VideoEmbedding {
 
 model RecommendSearchVideo {
   id                  BigInt    @id @default(autoincrement())
+  user_id             BigInt    @default(0)
   query_keyword       String    @db.VarChar(200)
   bilibili_order      Int?      @default(0)
   bvid                String    @db.VarChar(32)
@@ -204,10 +201,69 @@ model RecommendSearchVideo {
   category_ids        String?   @default("") @db.VarChar(512)
   created_at          DateTime? @default(now()) @db.DateTime(0)
 
+  @@index([user_id, query_keyword], map: "idx_rsv_user_kw")
   @@index([query_keyword], map: "idx_search_keyword")
   @@index([bvid], map: "idx_search_bvid")
-  @@index([query_keyword, comprehensive_score(sort: Desc), bilibili_order], map: "idx_rsv_kw_score")
-  @@index([query_keyword, view_count(sort: Desc), bilibili_order], map: "idx_rsv_kw_view")
-  @@index([query_keyword, bilibili_order], map: "idx_rsv_kw_order")
+  @@index([user_id, query_keyword, comprehensive_score(sort: Desc), bilibili_order], map: "idx_rsv_user_kw_score")
+  @@index([user_id, query_keyword, view_count(sort: Desc), bilibili_order], map: "idx_rsv_user_kw_view")
+  @@index([user_id, query_keyword, bilibili_order], map: "idx_rsv_user_kw_order")
   @@map("recommend_search_videos")
+}
+
+model UpSearchVideo {
+  id               BigInt    @id @default(autoincrement())
+  user_id          BigInt    @default(0)
+  query_mid        BigInt
+  up_name          String?   @default("") @db.VarChar(255)
+  face_url         String?   @default("") @db.VarChar(512)
+  follower_count   BigInt?   @default(0)
+  up_total         Int?      @default(0)
+  bvid             String    @db.VarChar(32)
+  title            String?   @db.Text
+  cover_url        String?   @default("") @db.VarChar(512)
+  view_count       BigInt?   @default(0)
+  like_count       BigInt?   @default(0)
+  favorite_count   BigInt?   @default(0)
+  danmaku_count    BigInt?   @default(0)
+  duration_seconds Int?      @default(0)
+  published_at     String?   @default("") @db.VarChar(64)
+  score            Float?    @default(0) @db.Double
+  created_at       DateTime? @default(now()) @db.DateTime(0)
+
+  @@index([user_id, query_mid], map: "idx_up_search_user_mid")
+  @@index([bvid], map: "idx_up_search_bvid")
+  @@index([user_id, query_mid, view_count(sort: Desc), id], map: "idx_up_search_user_mid_view")
+  @@map("up_search_videos")
+}
+
+model BilibiliCookie {
+  id           BigInt    @id @default(autoincrement())
+  user_id      BigInt
+  name         String    @db.VarChar(64)
+  cookie_value String    @db.Text
+  remark       String    @default("") @db.VarChar(255)
+  is_active    Boolean   @default(true)
+  created_at   DateTime? @default(now()) @db.DateTime(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.DateTime(0)
+
+  @@unique([user_id, name], map: "uk_bilibili_cookies_user_name")
+  @@index([user_id], map: "idx_bilibili_cookies_user_id")
+  @@map("bilibili_cookies")
+}
+
+model VideoTask {
+  id            BigInt    @id @default(autoincrement())
+  user_id       BigInt
+  bvid          String    @db.VarChar(32)
+  task_type     String    @db.VarChar(32)
+  status        String    @db.VarChar(20)
+  message       String    @default("") @db.VarChar(255)
+  error_message String    @default("") @db.Text
+  started_at    DateTime? @default(now()) @db.DateTime(0)
+  finished_at   DateTime? @db.DateTime(0)
+
+  @@index([user_id, id(sort: Desc)], map: "idx_video_tasks_user_id")
+  @@index([user_id, bvid, id(sort: Desc)], map: "idx_video_tasks_user_bvid")
+  @@index([status], map: "idx_video_tasks_status")
+  @@map("video_tasks")
 }

@@ -1,7 +1,8 @@
 import {
   BookOpen,
   LayoutGrid,
-  Search,
+  ListChecks,
+  Settings,
   Sparkles,
   UserRound,
   Video,
@@ -28,5 +29,6 @@ export const navigationItems = [
     icon: UserRound,
   },
   { label: '视频', to: '/video', icon: Video },
-  { label: '搜索历史', to: '/history', icon: Search },
+  { label: '任务列表', to: '/tasks', icon: ListChecks },
+  { label: 'Cookie 管理', to: '/settings', icon: Settings },
 ]

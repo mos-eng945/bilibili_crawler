@@ -226,11 +226,11 @@ def main():
         from bilibili_api import get_wbi_mixin_key, search_videos
         from crawler_common import clean_html_text
         from crawler_search import parse_search_video
+        from cookie_env import load_user_cookie_state
         from login import (
             check_login_online,
             get_cookie_header,
             has_cookie,
-            load_state,
         )
     except Exception as exc:
         emit_result(
@@ -242,13 +242,13 @@ def main():
         )
         return 1
 
-    state = load_state()
+    state = load_user_cookie_state()
     if not has_cookie(state) or not check_login_online(state):
         emit_result(
             {
                 "ok": False,
                 "error_code": "bilibili_login_invalid",
-                "error": "Bilibili 登录状态无效，请先在 bilibili 目录更新登录状态",
+                "error": "当前账号的 Bilibili Cookie 无效或已过期，请在 Cookie 管理中重新扫码获取",
             }
         )
         return 3

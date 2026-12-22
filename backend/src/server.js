@@ -4,21 +4,31 @@
  */
 
 import { buildApp } from './app.js'
-import { SERVER_CONFIG } from './config.js'
+import { SERVER_CONFIG, validateProductionSecurityConfig } from './config.js'
 import { closePrisma, connectDatabase } from './db.js'
 import { closePythonDaemon, warmupPythonDaemon } from './services/pythonBridge.js'
+import { markInterruptedTasksOnStartup } from './services/taskService.js'
 
 async function start() {
+  validateProductionSecurityConfig()
   const app = await buildApp({ logger: true })
 
   try {
     await connectDatabase()
+    try {
+      await markInterruptedTasksOnStartup()
+    } catch (error) {
+      app.log.warn({ err: error }, '清理遗留运行中任务失败（若刚更新 schema，请先执行 prisma:generate）')
+    }
     await app.listen({
       host: SERVER_CONFIG.host,
       port: SERVER_CONFIG.port,
     })
-    // 后台预热常驻 Python 桥接进程，消除首次 NLP 分类/匹配请求的冷启动延迟。
-    warmupPythonDaemon()
+    // 默认按需懒启动 Python 常驻进程，避免启动与开发热重启时加载大模型拖慢服务；
+    // 生产环境如需开机预热，可显式设置 WARMUP_PYTHON_ON_START=true。
+    if (process.env.WARMUP_PYTHON_ON_START === 'true') {
+      warmupPythonDaemon()
+    }
   } catch (error) {
     app.log.error(error)
     closePythonDaemon()

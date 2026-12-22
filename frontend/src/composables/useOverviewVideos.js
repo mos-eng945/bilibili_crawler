@@ -5,10 +5,6 @@ import {
   resolveDurationRange,
 } from '@/config/recommendOptions'
 import { useAuthStore } from '@/stores'
-import {
-  recordLocalSearchAction,
-  recordSearchHistoryTime,
-} from '@/utils/searchHistoryTime'
 
 const PAGE_SIZE = 20
 
@@ -32,7 +28,7 @@ function resolveCategoryDisplayName(categoryId, fallbackName, learningCategories
 }
 
 // 根据筛选类型请求对应接口，并整理成页面状态所需的数据。
-async function fetchVideosByFilters(filters, signal, authToken, currentUsername) {
+async function fetchVideosByFilters(filters, signal, authToken) {
   if (filters.type === 'all') {
     const result = await getVideos({
       category_id: filters.categoryId,
@@ -62,9 +58,6 @@ async function fetchVideosByFilters(filters, signal, authToken, currentUsername)
 
   if (filters.type === 'up') {
     const result = await getUpVideos(filters.text, { signal })
-    if (filters.recordHistory) {
-      recordLocalSearchAction(currentUsername, filters.text, 'UP 主查询')
-    }
     const videoList = []
     if (Array.isArray(result.videos)) {
       for (const item of result.videos) {
@@ -133,23 +126,10 @@ async function fetchVideosByFilters(filters, signal, authToken, currentUsername)
       requestPayload.weights = normalizeRecommendWeights(filters.weights)
     }
 
-    let requestToken = ''
-    if (filters.recordHistory) {
-      requestToken = authToken
-    }
-
     const result = await recommendVideos(requestPayload, {
       signal,
-      token: requestToken,
+      token: authToken,
     })
-
-    if (requestToken) {
-      let resolvedCategoryId = selectedCategoryId || ''
-      if (result.category && result.category.id) {
-        resolvedCategoryId = result.category.id
-      }
-      recordSearchHistoryTime(currentUsername, filters.text, resolvedCategoryId)
-    }
 
     const recommendationList = []
     if (Array.isArray(result.recommendations)) {
@@ -244,12 +224,63 @@ export function useOverviewVideos() {
   const loadingMore = ref(false)
   const error = ref('')
 
+  const categorySnapshots = new Map()
   let videoRequest = null
 
   function cancelVideoRequest() {
     if (videoRequest) {
       videoRequest.abort()
       videoRequest = null
+    }
+  }
+
+  function saveCategorySnapshot(category) {
+    if (!category || !hasResult.value) {
+      return
+    }
+    categorySnapshots.set(category, {
+      rows: rows.value,
+      hasResult: hasResult.value,
+      totalCount: totalCount.value,
+      hasMore: hasMore.value,
+      upName: upName.value,
+      upInfo: upInfo.value,
+      recommendedCategoryName: recommendedCategoryName.value,
+      recommendedCategory: recommendedCategory.value,
+      recommendedCandidates: recommendedCandidates.value,
+      page: page.value,
+      appliedFilters: appliedFilters.value,
+    })
+  }
+
+  function restoreCategorySnapshot(category) {
+    cancelVideoRequest()
+    loading.value = false
+    loadingMore.value = false
+    error.value = ''
+
+    const snapshot = categorySnapshots.get(category)
+    if (!snapshot) {
+      return false
+    }
+
+    rows.value = snapshot.rows
+    hasResult.value = snapshot.hasResult
+    totalCount.value = snapshot.totalCount
+    hasMore.value = snapshot.hasMore
+    upName.value = snapshot.upName
+    upInfo.value = snapshot.upInfo
+    recommendedCategoryName.value = snapshot.recommendedCategoryName
+    recommendedCategory.value = snapshot.recommendedCategory
+    recommendedCandidates.value = snapshot.recommendedCandidates
+    page.value = snapshot.page
+    appliedFilters.value = snapshot.appliedFilters
+    return true
+  }
+
+  function clearCategorySnapshot(category) {
+    if (category) {
+      categorySnapshots.delete(category)
     }
   }
 
@@ -321,15 +352,10 @@ export function useOverviewVideos() {
     error.value = ''
 
     try {
-      let currentUsername = ''
-      if (authStore.currentUser && authStore.currentUser.username) {
-        currentUsername = authStore.currentUser.username
-      }
       const parsed = await fetchVideosByFilters(
         filters,
         request.signal,
         authStore.token,
-        currentUsername,
       )
       if (videoRequest !== request) {
         return false
@@ -390,6 +416,7 @@ export function useOverviewVideos() {
     const succeeded = await executeVideoQuery(submittedFilters)
     if (succeeded) {
       appliedFilters.value = submittedFilters
+      saveCategorySnapshot(submittedFilters.type)
     }
   }
 
@@ -416,6 +443,7 @@ export function useOverviewVideos() {
     if (succeeded) {
       page.value = nextPage
       appliedFilters.value = nextFilters
+      saveCategorySnapshot(nextFilters.type)
     }
   }
 
@@ -438,6 +466,9 @@ export function useOverviewVideos() {
     loading,
     loadingMore,
     error,
+    saveCategorySnapshot,
+    restoreCategorySnapshot,
+    clearCategorySnapshot,
     resetVideoResult,
     searchVideos,
     loadNextPage,

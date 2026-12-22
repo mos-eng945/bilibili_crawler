@@ -10,8 +10,8 @@ const loadOverviewView = () => import('@/views/OverviewView.vue')
 const loadVideoQueryView = () => import('@/views/VideoQueryView.vue')
 const loadProjectIntroView = () => import('@/views/ProjectIntroView.vue')
 const loadDataAnalysisView = () => import('@/views/DataAnalysisView.vue')
-const loadSearchHistoryView = () => import('@/views/SearchHistoryView.vue')
 const loadReportsView = () => import('@/views/ReportsView.vue')
+const loadTasksView = () => import('@/views/TasksView.vue')
 const loadSettingsView = () => import('@/views/SettingsView.vue')
 const loadUserView = () => import('@/views/UserView.vue')
 const loadLoginPageView = () => import('@/views/LoginPageView.vue')
@@ -24,8 +24,8 @@ const ROUTE_LOADERS = new Map([
   ['/video', loadVideoQueryView],
   ['/project', loadProjectIntroView],
   ['/analysis', loadDataAnalysisView],
-  ['/history', loadSearchHistoryView],
   ['/reports', loadReportsView],
+  ['/tasks', loadTasksView],
   ['/settings', loadSettingsView],
   ['/user', loadUserView],
 ])
@@ -69,8 +69,8 @@ const router = createRouter({
         { path: 'video', name: 'video-query', component: loadVideoQueryView },
         { path: 'project', name: 'project', component: loadProjectIntroView },
         { path: 'analysis', name: 'analysis', component: loadDataAnalysisView },
-        { path: 'history', name: 'history', component: loadSearchHistoryView },
         { path: 'reports', name: 'reports', component: loadReportsView },
+        { path: 'tasks', name: 'tasks', component: loadTasksView },
         { path: 'settings', name: 'settings', component: loadSettingsView },
         { path: 'user', name: 'user', component: loadUserView },
       ],

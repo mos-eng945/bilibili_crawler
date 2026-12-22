@@ -8,9 +8,22 @@ export {
 export {
   getProfile,
   updateProfile,
-  getSearchHistory,
-  clearSearchHistory,
 } from './user'
+
+export {
+  getBilibiliCookies,
+  getBilibiliCookie,
+  updateBilibiliCookie,
+  deleteBilibiliCookie,
+  browserLoginBilibiliCookie,
+} from './cookie'
+
+export {
+  getTasks,
+  getTask,
+  clearTasks,
+  retryTask,
+} from './task'
 
 export {
   getCategories,
@@ -22,8 +35,11 @@ export {
   getVideoDanmaku,
   getVideoSubtitles,
   getVideoAnalysis,
+  runVideoAnalysis,
   getVideoFull,
   stopVideoAnalysis,
+  stopVideoCrawl,
+  crawlVideoAll,
   crawlVideoInfo,
   crawlVideoComments,
   crawlVideoDanmaku,

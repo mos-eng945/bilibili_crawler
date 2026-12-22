@@ -2,12 +2,14 @@
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 
-// 缓存高频切换的数据与展示视图，返回时免去重复销毁重建与重复请求。
+// 缓存高频切换的业务视图，切换页面再返回时保留已有数据与筛选状态，免去重复销毁重建。
 const CACHED_VIEWS = [
   'OverviewView',
   'VideoQueryView',
   'DataAnalysisView',
-  'SearchHistoryView',
+  'TasksView',
+  'SettingsView',
+  'UserView',
   'ProjectIntroView',
 ]
 </script>
@@ -19,7 +21,7 @@ const CACHED_VIEWS = [
       <AppSidebar />
       <main class="content">
         <RouterView v-slot="{ Component }">
-          <KeepAlive :include="CACHED_VIEWS" :max="6">
+          <KeepAlive :include="CACHED_VIEWS" :max="10">
             <component :is="Component" />
           </KeepAlive>
         </RouterView>

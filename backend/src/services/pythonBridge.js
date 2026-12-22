@@ -14,6 +14,7 @@ const WORKERS_DIR = path.join(ROOT_DIR, 'workers')
 const VIDEO_WORKER_SCRIPT = path.join(WORKERS_DIR, 'bilibili_worker.py')
 const SEARCH_WORKER_SCRIPT = path.join(WORKERS_DIR, 'bilibili_search_worker.py')
 const UP_WORKER_SCRIPT = path.join(WORKERS_DIR, 'bilibili_up_worker.py')
+const LOGIN_WORKER_SCRIPT = path.join(WORKERS_DIR, 'bilibili_login_worker.py')
 const BRIDGE_WORKER_SCRIPT = path.join(WORKERS_DIR, 'python_bridge.py')
 
 const CRAWLER_RESULT_PREFIX = 'CRAWLER_RESULT='
@@ -24,6 +25,8 @@ const VALID_PARTS = new Set(['info', 'comments', 'danmaku', 'subtitles'])
 const activeProcesses = new Map()
 /** @type {Map<string, boolean>} */
 const cancelFlags = new Map()
+/** @type {Map<string, number | null>} */
+const cancelOwners = new Map()
 
 // 常驻 Python 桥接进程状态：复用 jieba 词典、分类 TF-IDF 矩阵和向量模型，消除冷启动开销。
 let daemonProcess = null
@@ -241,19 +244,22 @@ export function videoCancelKey(bvid) {
 }
 
 /**
- * 为一次新的视频采集/分析任务重置取消标记。
+ * 为一次新的视频采集/分析任务重置取消标记并记录任务归属用户。
  * @param {string} key
+ * @param {number | null} [ownerUserId]
  */
-export function resetCancelToken(key) {
+export function resetCancelToken(key, ownerUserId = null) {
   cancelFlags.set(key, false)
+  cancelOwners.set(key, ownerUserId)
 }
 
 /**
- * 清理已完成任务的取消状态与进程引用。
+ * 清理已完成任务的取消状态、归属用户与进程引用。
  * @param {string} key
  */
 export function clearCancelToken(key) {
   cancelFlags.delete(key)
+  cancelOwners.delete(key)
   activeProcesses.delete(key)
 }
 
@@ -294,12 +300,23 @@ function terminateChildProcess(child) {
 }
 
 /**
- * 停止指定视频正在执行的采集或分析子进程。
+ * 停止指定视频正在执行的采集或分析子进程（校验任务归属用户）。
  * @param {string} bvid
+ * @param {number | null} [requesterUserId]
  * @returns {boolean} 是否存在正在运行的任务被停止
  */
-export function cancelVideoCrawl(bvid) {
+export function cancelVideoCrawl(bvid, requesterUserId = null) {
   const key = videoCancelKey(bvid)
+  const ownerUserId = cancelOwners.get(key)
+  if (
+    ownerUserId !== undefined &&
+    ownerUserId !== null &&
+    requesterUserId !== null &&
+    ownerUserId !== requesterUserId
+  ) {
+    throw new HttpError(403, '无权停止其他用户发起的任务')
+  }
+
   if (cancelFlags.has(key)) {
     cancelFlags.set(key, true)
   }
@@ -374,14 +391,19 @@ function runPythonProcess(options) {
     resultPrefix,
     cancelKey = null,
     stdinPayload = null,
+    timeoutSeconds = PYTHON_CONFIG.timeoutSeconds,
+    extraEnv = null,
   } = options
 
-  const timeoutMs = Math.max(1000, Math.round(PYTHON_CONFIG.timeoutSeconds * 1000))
+  const timeoutMs = Math.max(1000, Math.round(timeoutSeconds * 1000))
   const env = {
     ...process.env,
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     BILIBILI_CRAWLER_DIR: PYTHON_CONFIG.crawlerDir,
+  }
+  if (extraEnv && typeof extraEnv === 'object') {
+    Object.assign(env, extraEnv)
   }
 
   if (cancelKey && cancelFlags.get(cancelKey) === true) {
@@ -546,8 +568,9 @@ function assertCrawlerResultOk(result, defaultMessage) {
  * 采集单个视频的指定数据类别。
  * @param {string} bvid
  * @param {string[]} parts
+ * @param {string} userCookie
  */
-export async function crawlVideo(bvid, parts) {
+export async function crawlVideo(bvid, parts, userCookie) {
   ensureCrawlerDirExists()
 
   const uniqueParts = Array.from(new Set(parts))
@@ -564,6 +587,9 @@ export async function crawlVideo(bvid, parts) {
     actionLabel: `视频 ${bvid} 采集`,
     resultPrefix: CRAWLER_RESULT_PREFIX,
     cancelKey: videoCancelKey(bvid),
+    extraEnv: {
+      BILIBILI_USER_COOKIE: userCookie,
+    },
   })
 
   assertCrawlerResultOk(result, '视频采集失败')
@@ -573,8 +599,9 @@ export async function crawlVideo(bvid, parts) {
 /**
  * 抓取关键词的全部 B 站视频搜索结果。
  * @param {string} keyword
+ * @param {string} userCookie
  */
-export async function fetchAllBilibiliSearchVideos(keyword) {
+export async function fetchAllBilibiliSearchVideos(keyword, userCookie) {
   ensureCrawlerDirExists()
 
   const trimmed = String(keyword || '').trim()
@@ -588,6 +615,9 @@ export async function fetchAllBilibiliSearchVideos(keyword) {
     cwd: PYTHON_CONFIG.crawlerDir,
     actionLabel: `关键词全量搜索 ${trimmed}`,
     resultPrefix: CRAWLER_RESULT_PREFIX,
+    extraEnv: {
+      BILIBILI_USER_COOKIE: userCookie,
+    },
   })
 
   assertCrawlerResultOk(result, 'B 站关键词搜索失败')
@@ -597,8 +627,9 @@ export async function fetchAllBilibiliSearchVideos(keyword) {
 /**
  * 采集指定 UP 主的全部公开视频。
  * @param {number} mid
+ * @param {string} userCookie
  */
-export async function fetchUpVideos(mid) {
+export async function fetchUpVideos(mid, userCookie) {
   ensureCrawlerDirExists()
 
   if (!Number.isInteger(mid) || mid <= 0) {
@@ -611,6 +642,9 @@ export async function fetchUpVideos(mid) {
     cwd: PYTHON_CONFIG.crawlerDir,
     actionLabel: `UP 主 ${mid} 视频采集`,
     resultPrefix: CRAWLER_RESULT_PREFIX,
+    extraEnv: {
+      BILIBILI_USER_COOKIE: userCookie,
+    },
   })
 
   assertCrawlerResultOk(result, 'B 站 UP 主视频采集失败')
@@ -709,4 +743,47 @@ export async function computeRelevanceInPython(payload) {
     payload,
     `视频 ${bvid} 匹配度计算`,
   )
+}
+
+/**
+ * 调用本机 Playwright 浏览器登录 Bilibili 并自动提取 Cookie。
+ * 同一用户同时仅允许打开一个登录窗口，避免连点弹出多个浏览器。
+ * @param {number} userId
+ * @param {number} [timeoutSeconds]
+ */
+export async function loginBilibiliInBrowser(userId, timeoutSeconds = 300) {
+  const cancelKey = `bilibili-login:${userId}`
+  if (activeProcesses.has(cancelKey)) {
+    throw new HttpError(409, '浏览器登录窗口已打开，请先完成或关闭当前登录')
+  }
+
+  const safeTimeout = Math.max(30, Math.min(600, Math.round(timeoutSeconds)))
+  cancelFlags.delete(cancelKey)
+
+  const result = await runPythonProcess({
+    scriptPath: LOGIN_WORKER_SCRIPT,
+    args: ['--timeout', String(safeTimeout), '--poll-interval', '10'],
+    cwd: ROOT_DIR,
+    actionLabel: 'Bilibili 浏览器登录',
+    resultPrefix: CRAWLER_RESULT_PREFIX,
+    cancelKey,
+    timeoutSeconds: safeTimeout + 15,
+  })
+
+  if (!result || !result.ok) {
+    let message = 'Bilibili 浏览器登录失败'
+    if (result && typeof result.error === 'string' && result.error) {
+      message = result.error
+    }
+
+    if (result && result.error_code === 'browser_closed') {
+      throw new HttpError(400, message)
+    }
+    if (result && result.error_code === 'login_timeout') {
+      throw new HttpError(408, message)
+    }
+    throw new HttpError(502, message)
+  }
+
+  return result
 }

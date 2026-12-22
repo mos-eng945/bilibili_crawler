@@ -10,7 +10,6 @@ import { VIDEO_FIELD_LABELS } from '@/config/videoFields'
 import { VIDEO_TYPES, RESOURCE_FIELDS } from '@/config/videoResources'
 import { useVideoQuery } from '@/composables/useVideoQuery'
 import { useAuthStore, useOverviewStore } from '@/stores'
-import { recordLocalSearchAction } from '@/utils/searchHistoryTime'
 import { formatDuration } from '@/utils/timeFormat'
 
 const selectedType = ref('info')
@@ -51,6 +50,7 @@ const {
   loadingMore,
   crawling,
   error,
+  notice,
   queried,
   hasMore,
   availableCids,
@@ -143,9 +143,13 @@ const hasSubtitleFilter = computed(() => {
 const danmakuCidOptions = computed(() => {
   return availableCids.value.map((cid) => {
     const value = String(cid)
+    let label = 'CID 未知'
+    if (Number(cid) > 0) {
+      label = `CID ${value}`
+    }
     return {
       value,
-      label: Number(cid) > 0 ? `CID ${value}` : 'CID 未知',
+      label,
     }
   })
 })
@@ -190,10 +194,14 @@ const rows = computed(() => {
   const fieldRows = []
   for (const [key, value] of Object.entries(video.value)) {
     const label = VIDEO_FIELD_LABELS[key] || key
+    let displayValue = value
+    if (key === 'duration_seconds') {
+      displayValue = formatDuration(value)
+    }
     fieldRows.push({
       key,
       field: label,
-      value: key === 'duration_seconds' ? formatDuration(value) : value,
+      value: displayValue,
     })
   }
 
@@ -305,7 +313,6 @@ function searchVideo() {
       resetDanmakuFilters()
     }
     activeBvid.value = trimmedBvid
-    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     if (route.query.bvid !== trimmedBvid) {
       skipNextRouteBvidWatch = true
       router.replace({ path: '/video', query: { bvid: trimmedBvid } }).catch(() => {
@@ -398,7 +405,6 @@ watch(() => route.query.bvid, (bvid) => {
   if (trimmedBvid) {
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
-    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     queryVideo(trimmedBvid, 'info', { crawlIfEmpty: true })
   }
 }, { immediate: true })
@@ -424,7 +430,6 @@ onActivated(() => {
     resetDanmakuFilters()
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
-    recordLocalSearchAction(getCurrentUsername(), trimmedBvid, '视频查询')
     queryVideo(trimmedBvid, 'info', { crawlIfEmpty: true })
   }
 })
@@ -454,29 +459,31 @@ onActivated(() => {
         </button>
       </nav>
 
-      <form class="data-search" role="search" @submit.prevent="searchVideo">
-        <Search :size="16" aria-hidden="true" />
-        <label class="sr-only" for="video-query-search">{{ searchPlaceholder }}</label>
-        <input
-          id="video-query-search"
-          v-model="searchQuery"
-          type="search"
-          :placeholder="searchPlaceholder"
-          :disabled="loading"
-        />
-        <button type="submit" :disabled="loading">
-          {{ searchButtonText }}
+      <div class="video-query-actions">
+        <form class="data-search" role="search" @submit.prevent="searchVideo">
+          <Search :size="16" aria-hidden="true" />
+          <label class="sr-only" for="video-query-search">{{ searchPlaceholder }}</label>
+          <input
+            id="video-query-search"
+            v-model="searchQuery"
+            type="search"
+            :placeholder="searchPlaceholder"
+            :disabled="loading"
+          />
+          <button type="submit" :disabled="loading">
+            {{ searchButtonText }}
+          </button>
+        </form>
+        <button
+          v-if="crawling"
+          type="button"
+          class="query-button query-button--danger"
+          @click="handleStopCrawl"
+        >
+          <Square :size="14" aria-hidden="true" />
+          <span>停止采集</span>
         </button>
-      </form>
-      <button
-        v-if="crawling"
-        type="button"
-        class="query-button query-button--danger"
-        @click="handleStopCrawl"
-      >
-        <Square :size="14" aria-hidden="true" />
-        <span>停止采集</span>
-      </button>
+      </div>
     </div>
 
     <div
@@ -544,6 +551,7 @@ onActivated(() => {
     </div>
 
     <p v-if="error" class="query-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="query-note" role="status">{{ notice }}</p>
     <DataTable
       :columns="columns"
       :rows="rows"
@@ -582,3 +590,12 @@ onActivated(() => {
     </footer>
   </section>
 </template>
+
+<style scoped>
+.video-query-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+</style>

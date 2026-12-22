@@ -246,3 +246,28 @@ export function loadCategoriesConfig() {
 
   return { categories, thresholds }
 }
+
+const DEFAULT_DEV_JWT_SECRET = 'dev-secret-key-change-me-please-32-bytes'
+
+/**
+ * 生产环境启动前强制校验安全密钥配置，防止使用弱默认值或复用同一密钥。
+ */
+export function validateProductionSecurityConfig() {
+  if (process.env.NODE_ENV !== 'production') {
+    return
+  }
+
+  const jwtSecret = String(process.env.JWT_SECRET_KEY || '').trim()
+  if (!jwtSecret || jwtSecret === DEFAULT_DEV_JWT_SECRET || jwtSecret.length < 32) {
+    throw new Error('生产环境必须在 .env 中配置不少于 32 字符的强随机 JWT_SECRET_KEY')
+  }
+
+  const cookieKey = String(process.env.COOKIE_ENCRYPTION_KEY || '').trim()
+  if (!cookieKey || cookieKey.length < 32) {
+    throw new Error('生产环境必须在 .env 中配置不少于 32 字符的独立 COOKIE_ENCRYPTION_KEY')
+  }
+
+  if (cookieKey === jwtSecret) {
+    throw new Error('生产环境的 COOKIE_ENCRYPTION_KEY 不得与 JWT_SECRET_KEY 相同')
+  }
+}

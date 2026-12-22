@@ -8,7 +8,16 @@ import { loadCategoriesConfig } from '../config.js'
  * @param {import('fastify').FastifyInstance} app
  */
 export async function registerCategoryRoutes(app) {
-  app.get('/api/categories', async () => {
+  app.get(
+    '/api/categories',
+    {
+      schema: {
+        tags: ['分类'],
+        summary: '获取学习方向分类列表',
+        description: '返回系统配置的学习方向分类清单。',
+      },
+    },
+    async () => {
     const { categories } = loadCategoriesConfig()
     const list = []
 

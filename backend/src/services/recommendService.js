@@ -4,10 +4,13 @@
 
 import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
+import { requireActiveUserCookie } from './cookieService.js'
 import { fetchAllBilibiliSearchVideos } from './pythonBridge.js'
+import { createRunningTask, finishTask } from './taskService.js'
 import { roundNumber } from './videoService.js'
 
-let searchTableLockChain = Promise.resolve()
+/** @type {Map<string, Promise<unknown>>} */
+const searchTableLockChains = new Map()
 
 /**
  * 计算推荐关键词结果的综合评分。
@@ -50,24 +53,30 @@ export function calculateSearchComprehensiveScore(item) {
 }
 
 /**
- * 对 recommend_search_videos 的表替换操作加进程内串行锁，避免并发覆盖冲突。
+ * 按 userId 对 recommend_search_videos 的表替换操作加进程内串行锁，不同用户互不阻塞。
  * @template T
+ * @param {number} userId
  * @param {() => Promise<T>} task
  * @returns {Promise<T>}
  */
-async function withSearchTableLock(task) {
-  const previous = searchTableLockChain
+async function withSearchTableLock(userId, task) {
+  const lockKey = String(userId)
+  const previous = searchTableLockChains.get(lockKey) || Promise.resolve()
   let releaseCurrent
   const currentDone = new Promise((resolve) => {
     releaseCurrent = resolve
   })
-  searchTableLockChain = previous.then(() => currentDone)
+  const chained = previous.then(() => currentDone)
+  searchTableLockChains.set(lockKey, chained)
 
   await previous
   try {
     return await task()
   } finally {
     releaseCurrent()
+    if (searchTableLockChains.get(lockKey) === chained) {
+      searchTableLockChains.delete(lockKey)
+    }
   }
 }
 
@@ -218,38 +227,63 @@ export async function scoreSearchItems(items, categories) {
 }
 
 /**
- * 关键词变化时抓取全部搜索结果，并在单个数据库事务中替换 recommend_search_videos。
+ * 关键词变化（或强制重采）时抓取全部搜索结果，并在单个数据库事务中仅替换当前用户的 recommend_search_videos 记录。
  * @param {string} keyword
  * @param {Array<Record<string, any>>} categories
+ * @param {number | null} [userId]
+ * @param {{ force?: boolean }} [options]
  * @returns {Promise<boolean>}
  */
-export async function replaceSearchTableIfNeeded(keyword, categories) {
-  return withSearchTableLock(async () => {
+export async function replaceSearchTableIfNeeded(keyword, categories, userId = null, options = {}) {
+  if (userId === null || userId === undefined) {
+    throw new HttpError(401, '请先登录后再使用推荐搜索')
+  }
+
+  const force = Boolean(options && options.force)
+
+  return withSearchTableLock(userId, async () => {
     const prisma = getPrisma()
-    const activeRow = await prisma.recommendSearchVideo.findFirst({
-      select: { query_keyword: true },
+    const ownerId = BigInt(userId)
+    if (!force) {
+      const activeRow = await prisma.recommendSearchVideo.findFirst({
+        where: { user_id: ownerId },
+        select: { query_keyword: true },
+      })
+      if (activeRow && activeRow.query_keyword === keyword) {
+        return false
+      }
+    }
+
+    const userCookie = await requireActiveUserCookie(userId)
+    const taskId = await createRunningTask({
+      userId,
+      bvid: keyword.slice(0, 32),
+      taskType: 'crawl_recommend',
+      message: `正在采集推荐搜索：${keyword}`,
     })
-    if (activeRow && activeRow.query_keyword === keyword) {
-      return false
-    }
 
-    const result = await fetchAllBilibiliSearchVideos(keyword)
-    let rawItems = []
-    if (Array.isArray(result.items)) {
-      rawItems = result.items
-    }
-
-    const scoredRows = await scoreSearchItems(rawItems, categories)
-    const createdAt = new Date()
-
+    let result
+    let scoredRows
     try {
+      result = await fetchAllBilibiliSearchVideos(keyword, userCookie)
+      let rawItems = []
+      if (Array.isArray(result.items)) {
+        rawItems = result.items
+      }
+
+      scoredRows = await scoreSearchItems(rawItems, categories)
+      const createdAt = new Date()
+
       await prisma.$transaction(async (tx) => {
-        await tx.recommendSearchVideo.deleteMany()
+        await tx.recommendSearchVideo.deleteMany({
+          where: { user_id: ownerId },
+        })
 
         if (scoredRows.length > 0) {
           const data = []
           for (const row of scoredRows) {
             data.push({
+              user_id: ownerId,
               query_keyword: keyword,
               bilibili_order: row.bilibili_order,
               bvid: row.bvid,
@@ -278,21 +312,42 @@ export async function replaceSearchTableIfNeeded(keyword, categories) {
           await tx.recommendSearchVideo.createMany({ data })
         }
       })
+
+      await finishTask(taskId, {
+        status: 'succeeded',
+        message: `推荐搜索「${keyword}」采集完成，共 ${scoredRows.length} 条`,
+      })
       return true
     } catch (error) {
+      let errText = '推荐搜索采集失败'
+      if (error && typeof error.detail === 'string' && error.detail) {
+        errText = error.detail
+      } else if (error && typeof error.message === 'string' && error.message) {
+        errText = error.message
+      }
+      await finishTask(taskId, {
+        status: 'failed',
+        message: `推荐搜索「${keyword}」采集失败`,
+        errorMessage: errText,
+      }).catch(() => {})
+      if (error instanceof HttpError) {
+        throw error
+      }
       throw new HttpError(500, `搜索结果写入数据库失败：${error.message}`)
     }
   })
 }
 
 /**
- * 在数据库中对当前关键词的全部结果进行筛选、排序和分页。
+ * 在数据库中对当前用户、当前关键词的全部结果进行筛选、排序和分页。
  * @param {Record<string, any>} payload
  * @param {string} keyword
+ * @param {number} userId
  */
-export async function querySearchTable(payload, keyword) {
+export async function querySearchTable(payload, keyword, userId) {
   const prisma = getPrisma()
   const where = {
+    user_id: BigInt(userId),
     query_keyword: keyword,
   }
 

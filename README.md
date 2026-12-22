@@ -10,6 +10,17 @@
 | `backend/` | Fastify + Prisma 推荐后端与纯计算 Python NLP 桥接 |
 | `frontend/` | Vue 3 + Vite Web 前端 |
 
+## 文档导航
+
+| 文档 | 内容 |
+| --- | --- |
+| [`crawler/README.md`](crawler/README.md) | 采集工具安装、快速上手、常用命令与数据目录配置 |
+| [`crawler/intro.md`](crawler/intro.md) | 采集工具完整说明（接口总览、WBI 签名、字段定义、并发与限速、输出结构） |
+| [`backend/README.md`](backend/README.md) | 后端运行方式、评分与推荐逻辑概览 |
+| [`backend/docs/`](backend/docs/) | 系统级设计文档（`01-项目概述` 至 `16-数据库表字段说明`，含需求、页面、接口、登录、评分与数据库字段） |
+| [`frontend/README.md`](frontend/README.md) | Web 前端结构、路由与开发说明 |
+| [`AGENTS.md`](AGENTS.md) | 仓库协作规范与开发约束 |
+
 ## Python 采集工具
 
 ```powershell

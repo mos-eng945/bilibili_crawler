@@ -7,6 +7,65 @@ import { getPrisma, serializeDateTimeValue } from '../db.js'
 import { HttpError } from '../errors.js'
 import { decodeAccessToken } from '../security.js'
 
+const AUTH_USER_CACHE_TTL_MS = 30 * 1000
+const AUTH_USER_CACHE_MAX_SIZE = 500
+/** @type {Map<string, { expiresAt: number, user: { id: number, username: string, avatar: string, created_at: unknown } }>} */
+const authUserCache = new Map()
+
+/**
+ * 主动失效指定用户的鉴权缓存（例如用户更新头像资料后）。
+ * @param {string} username
+ */
+export function invalidateAuthUserCache(username) {
+  if (typeof username === 'string' && username) {
+    authUserCache.delete(username)
+  }
+}
+
+/**
+ * 带短时内存缓存地按用户名加载用户基础信息，减少高频请求下的重复查库。
+ * @param {string} username
+ */
+async function loadAuthUserByUsername(username) {
+  const now = Date.now()
+  const cached = authUserCache.get(username)
+  if (cached && cached.expiresAt > now) {
+    return cached.user
+  }
+
+  const prisma = getPrisma()
+  const user = await prisma.user.findUnique({
+    where: { username },
+    select: {
+      id: true,
+      username: true,
+      avatar: true,
+      created_at: true,
+    },
+  })
+
+  if (!user) {
+    authUserCache.delete(username)
+    return null
+  }
+
+  const normalized = {
+    id: Number(user.id),
+    username: user.username,
+    avatar: user.avatar,
+    created_at: serializeDateTimeValue(user.created_at),
+  }
+
+  if (authUserCache.size >= AUTH_USER_CACHE_MAX_SIZE) {
+    authUserCache.clear()
+  }
+  authUserCache.set(username, {
+    expiresAt: now + AUTH_USER_CACHE_TTL_MS,
+    user: normalized,
+  })
+  return normalized
+}
+
 /**
  * 从请求头中提取 Bearer Token 字符串。
  * @param {import('fastify').FastifyRequest} request
@@ -49,27 +108,12 @@ export async function requireAuth(request) {
     throw new HttpError(401, '登录已过期')
   }
 
-  const prisma = getPrisma()
-  const user = await prisma.user.findUnique({
-    where: { username },
-    select: {
-      id: true,
-      username: true,
-      avatar: true,
-      created_at: true,
-    },
-  })
-
+  const user = await loadAuthUserByUsername(username)
   if (!user) {
     throw new HttpError(401, '用户不存在')
   }
 
-  request.currentUser = {
-    id: Number(user.id),
-    username: user.username,
-    avatar: user.avatar,
-    created_at: serializeDateTimeValue(user.created_at),
-  }
+  request.currentUser = user
 }
 
 /**
@@ -95,15 +139,10 @@ export async function getOptionalUserId(request) {
     return null
   }
 
-  const prisma = getPrisma()
-  const user = await prisma.user.findUnique({
-    where: { username },
-    select: { id: true },
-  })
-
+  const user = await loadAuthUserByUsername(username)
   if (!user) {
     return null
   }
 
-  return Number(user.id)
+  return user.id
 }

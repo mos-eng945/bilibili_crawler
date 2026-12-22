@@ -1,12 +1,14 @@
 <script setup>
-import { Settings } from '@lucide/vue'
-import PlaceholderPage from '@/components/PlaceholderPage.vue'
+import BilibiliCookiePanel from '@/components/BilibiliCookiePanel.vue'
+import PageBackButton from '@/components/PageBackButton.vue'
 </script>
 
 <template>
-  <PlaceholderPage
-    title="设置"
-    description="调整工作区偏好和数据展示选项。"
-    :icon="Settings"
-  />
+  <section class="overview" aria-labelledby="settings-title">
+    <header class="overview-header section-toolbar">
+      <h1 id="settings-title">Cookie 管理</h1>
+      <PageBackButton />
+    </header>
+    <BilibiliCookiePanel />
+  </section>
 </template>

@@ -37,6 +37,9 @@ const {
   loading,
   loadingMore,
   error,
+  saveCategorySnapshot,
+  restoreCategorySnapshot,
+  clearCategorySnapshot,
   resetVideoResult,
   searchVideos,
   loadNextPage,
@@ -232,18 +235,24 @@ function syncRouteQuery() {
     nextCategory = route.query.type
   }
 
-  if (nextCategory && selectedCategory.value !== nextCategory) {
+  const previousCategory = selectedCategory.value
+  if (nextCategory && previousCategory !== nextCategory) {
+    saveCategorySnapshot(previousCategory)
     overviewStore.selectCategory(nextCategory)
+    const restored = restoreCategorySnapshot(nextCategory)
+    if (restored) {
+      lastQuerySignature = buildQuerySignature()
+    }
   }
 
   if (nextMid && upMidQuery.value !== nextMid) {
     upMidQuery.value = nextMid
   }
 
-  // “全部”页默认展示数据库列表，首次进入或条件变化时加载。
+  // “全部”页默认展示数据库列表，首次进入或条件变化时加载；已有缓存直接复用。
   if (selectedCategory.value === 'all') {
     const nextSignature = buildQuerySignature()
-    if (nextSignature === lastQuerySignature && hasActiveTaskForCategory('all')) {
+    if (hasActiveTaskForCategory('all') && nextSignature === lastQuerySignature) {
       return
     }
     resetVideoResult()
@@ -251,7 +260,7 @@ function syncRouteQuery() {
     return
   }
 
-  // “推荐”与“UP 主”点进去不自动查询；仅当存在当前标签的查询任务或结果时保持状态。
+  // “推荐”与“UP 主”切换回来时保留各自上次查询结果；仅当路由传入新 MID 时清空旧 UP 主结果。
   if (hasActiveTaskForCategory(selectedCategory.value)) {
     if (
       selectedCategory.value === 'up'
@@ -259,13 +268,14 @@ function syncRouteQuery() {
       && appliedFilters.value
       && appliedFilters.value.text !== nextMid
     ) {
+      clearCategorySnapshot('up')
       resetVideoResult()
       lastQuerySignature = ''
     }
     return
   }
 
-  // 从其他标签切换过来时清空上一标签的旧列表，等待用户手动点击查询。
+  // 目标标签尚无缓存结果时清空旧标签显示，等待用户手动点击查询。
   if (hasResult.value || loading.value || error.value) {
     resetVideoResult()
     lastQuerySignature = ''

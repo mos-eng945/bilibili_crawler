@@ -1,91 +1,50 @@
 /**
- * UP 主公开视频采集与入库路由。
+ * UP 主公开视频查询与按需替换入库路由。
  */
 
 import { HttpError } from '../errors.js'
-import { fetchUpVideos } from '../services/pythonBridge.js'
-import { persistUpVideosWithPrisma } from '../services/videoPersistService.js'
-import { calculatePopularity, roundNumber } from '../services/videoService.js'
+import { getOptionalUserId } from '../plugins/auth.js'
+import { queryUpTable, replaceUpTableIfNeeded } from '../services/upService.js'
 
 /**
  * @param {import('fastify').FastifyInstance} app
  */
 export async function registerUpRoutes(app) {
-  app.get('/api/up/:mid/videos', async (request) => {
-    const rawMid = String(request.params.mid || '').trim()
-    if (!/^\d+$/.test(rawMid)) {
-      throw new HttpError(422, 'UP 主 MID 必须是正整数')
-    }
+  app.get(
+    '/api/up/:mid/videos',
+    {
+      schema: {
+        tags: ['UP 主'],
+        summary: '获取 UP 主公开视频列表',
+        description:
+          '按 UP 主 MID 查询当前用户的 UP 主公开视频列表（按用户隔离：同一 MID 命中缓存直接返回，MID 变化时仅替换当前用户的缓存记录），按播放量降序返回。',
+        security: [{ bearerAuth: [] }],
+        params: {
+          type: 'object',
+          properties: {
+            mid: { type: 'string', description: 'UP 主 UID（正整数）', example: '546195' },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const rawMid = String(request.params.mid || '').trim()
+      if (!/^\d+$/.test(rawMid)) {
+        throw new HttpError(422, 'UP 主 MID 必须是正整数')
+      }
 
-    const mid = Number.parseInt(rawMid, 10)
-    if (!Number.isSafeInteger(mid) || mid <= 0) {
-      throw new HttpError(422, 'UP 主 MID 必须大于 0')
-    }
+      const mid = Number.parseInt(rawMid, 10)
+      if (!Number.isSafeInteger(mid) || mid <= 0) {
+        throw new HttpError(422, 'UP 主 MID 必须大于 0')
+      }
 
-    const upResult = await fetchUpVideos(mid)
+      const userId = await getOptionalUserId(request)
+      if (userId === null) {
+        throw new HttpError(401, '请先登录后再查询 UP 主视频')
+      }
 
-    let rows = []
-    if (Array.isArray(upResult.videos)) {
-      rows = upResult.videos
-    }
-
-    let upName = upResult.up_name || ''
-    if (!upName && rows.length > 0 && rows[0].author) {
-      upName = rows[0].author
-    }
-
-    let faceUrl = upResult.face_url || ''
-    const followerCount = Number.parseInt(String(upResult.follower_count || 0), 10) || 0
-
-    const persisted = await persistUpVideosWithPrisma({
-      mid,
-      up_name: upName,
-      face_url: faceUrl,
-      follower_count: followerCount,
-      videos: rows,
-    })
-
-    if (!faceUrl && persisted.face_url) {
-      faceUrl = persisted.face_url
-    }
-
-    const videos = []
-    for (const row of rows) {
-      const viewCount = Number.parseInt(String(row.play_count || 0), 10) || 0
-      const likeCount = Number.parseInt(String(row.like || 0), 10) || 0
-      const favoriteCount = Number.parseInt(String(row.favorite_count || 0), 10) || 0
-      const danmakuCount = Number.parseInt(String(row.danmaku_count || 0), 10) || 0
-      const popularity = calculatePopularity(
-        viewCount,
-        likeCount,
-        favoriteCount,
-        danmakuCount,
-      )
-
-      videos.push({
-        bvid: row.bvid || '',
-        title: row.title || '',
-        cover_url: row.cover_url || '',
-        view_count: viewCount,
-        score: roundNumber(popularity, 4),
-      })
-    }
-
-    videos.sort((left, right) => right.view_count - left.view_count)
-
-    let total = videos.length
-    const parsedTotal = Number.parseInt(String(upResult.total || 0), 10)
-    if (!Number.isNaN(parsedTotal) && parsedTotal > 0) {
-      total = parsedTotal
-    }
-
-    return {
-      mid,
-      up_name: upName,
-      face_url: faceUrl,
-      follower_count: followerCount,
-      total,
-      videos,
-    }
-  })
+      await replaceUpTableIfNeeded(mid, userId)
+      return queryUpTable(mid, userId)
+    },
+  )
 }

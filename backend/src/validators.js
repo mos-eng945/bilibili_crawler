@@ -297,3 +297,134 @@ function parseWeight(rawValue, defaultValue, fieldName) {
 
   return parsed
 }
+
+/**
+ * 校验并解析正整数路径 ID。
+ * @param {unknown} rawValue
+ * @param {string} [fieldName]
+ * @returns {bigint}
+ */
+export function parsePositiveBigIntId(rawValue, fieldName = 'id') {
+  if (typeof rawValue !== 'string' && typeof rawValue !== 'number') {
+    throw new HttpError(422, `${fieldName} 必须是正整数`)
+  }
+
+  const text = String(rawValue).trim()
+  if (!/^[1-9]\d*$/.test(text)) {
+    throw new HttpError(422, `${fieldName} 必须是正整数`)
+  }
+
+  return BigInt(text)
+}
+
+/**
+ * 校验 Bilibili Cookie 新增请求体。
+ * @param {unknown} body
+ * @returns {{ name: string, cookie_value: string, remark: string, is_active: boolean }}
+ */
+export function validateCookieCreatePayload(body) {
+  if (!body || typeof body !== 'object') {
+    throw new HttpError(422, '请求体不能为空')
+  }
+
+  if (typeof body.name !== 'string') {
+    throw new HttpError(422, 'Cookie 名称不能为空')
+  }
+  const name = body.name.trim()
+  if (name.length < 1 || name.length > 64) {
+    throw new HttpError(422, 'Cookie 名称长度必须为 1 到 64 个字符')
+  }
+
+  if (typeof body.cookie_value !== 'string') {
+    throw new HttpError(422, 'Cookie 内容不能为空')
+  }
+  const cookieValue = body.cookie_value.trim()
+  if (cookieValue.length < 1 || cookieValue.length > 16384) {
+    throw new HttpError(422, 'Cookie 内容长度必须为 1 到 16384 个字符')
+  }
+
+  let remark = ''
+  if (body.remark !== undefined && body.remark !== null) {
+    if (typeof body.remark !== 'string') {
+      throw new HttpError(422, '备注必须是字符串')
+    }
+    remark = body.remark.trim()
+    if (remark.length > 255) {
+      throw new HttpError(422, '备注长度不能超过 255 个字符')
+    }
+  }
+
+  let isActive = true
+  if (body.is_active !== undefined) {
+    if (typeof body.is_active !== 'boolean') {
+      throw new HttpError(422, 'is_active 必须是布尔值')
+    }
+    isActive = body.is_active
+  }
+
+  return {
+    name,
+    cookie_value: cookieValue,
+    remark,
+    is_active: isActive,
+  }
+}
+
+/**
+ * 校验 Bilibili Cookie 更新请求体（所有字段均可选，但至少提供一项）。
+ * @param {unknown} body
+ * @returns {Record<string, unknown>}
+ */
+export function validateCookieUpdatePayload(body) {
+  if (!body || typeof body !== 'object') {
+    throw new HttpError(422, '请求体不能为空')
+  }
+
+  const updateData = {}
+
+  if (body.name !== undefined) {
+    if (typeof body.name !== 'string') {
+      throw new HttpError(422, 'Cookie 名称必须是字符串')
+    }
+    const name = body.name.trim()
+    if (name.length < 1 || name.length > 64) {
+      throw new HttpError(422, 'Cookie 名称长度必须为 1 到 64 个字符')
+    }
+    updateData.name = name
+  }
+
+  if (body.cookie_value !== undefined) {
+    if (typeof body.cookie_value !== 'string') {
+      throw new HttpError(422, 'Cookie 内容必须是字符串')
+    }
+    const cookieValue = body.cookie_value.trim()
+    if (cookieValue.length < 1 || cookieValue.length > 16384) {
+      throw new HttpError(422, 'Cookie 内容长度必须为 1 到 16384 个字符')
+    }
+    updateData.cookie_value = cookieValue
+  }
+
+  if (body.remark !== undefined) {
+    if (typeof body.remark !== 'string') {
+      throw new HttpError(422, '备注必须是字符串')
+    }
+    const remark = body.remark.trim()
+    if (remark.length > 255) {
+      throw new HttpError(422, '备注长度不能超过 255 个字符')
+    }
+    updateData.remark = remark
+  }
+
+  if (body.is_active !== undefined) {
+    if (typeof body.is_active !== 'boolean') {
+      throw new HttpError(422, 'is_active 必须是布尔值')
+    }
+    updateData.is_active = body.is_active
+  }
+
+  if (Object.keys(updateData).length === 0) {
+    throw new HttpError(422, '请至少提供一个需要更新的字段')
+  }
+
+  return updateData
+}

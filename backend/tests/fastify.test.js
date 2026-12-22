@@ -10,6 +10,8 @@ import {
   calculateLockSeconds,
   createAccessToken,
   decodeAccessToken,
+  decryptCookieValue,
+  encryptCookieValue,
   hashPassword,
   verifyPassword,
 } from '../src/security.js'
@@ -34,6 +36,18 @@ describe('security 与评分核心逻辑', () => {
     const token = createAccessToken('alice_01')
     const payload = decodeAccessToken(token)
     assert.equal(payload.sub, 'alice_01')
+  })
+
+  it('Cookie AES-256-GCM 加密与解密正常且防篡改', () => {
+    const plain = 'SESSDATA=secret_demo_123; bili_jct=abc456;'
+    const enc1 = encryptCookieValue(plain)
+    const enc2 = encryptCookieValue(plain)
+    assert.ok(enc1.startsWith('enc:v1:'))
+    assert.notEqual(enc1, enc2)
+    assert.equal(enc1.includes('secret_demo_123'), false)
+    assert.equal(decryptCookieValue(enc1), plain)
+    assert.equal(decryptCookieValue(enc2), plain)
+    assert.throws(() => decryptCookieValue(`${enc1.slice(0, -2)}AA`))
   })
 
   it('登录失败锁定秒数符合指数退避规则', () => {
@@ -191,24 +205,13 @@ describe('Fastify HTTP 路由与参数校验', () => {
     assert.deepEqual(res.json(), { message: '已退出登录' })
   })
 
-  it('POST /api/videos/:bvid/analysis/stop 校验 BV 号并返回状态', async () => {
-    const invalidRes = await app.inject({
-      method: 'POST',
-      url: '/api/videos/not-a-bvid/analysis/stop',
-    })
-    assert.equal(invalidRes.statusCode, 400)
-    assert.deepEqual(invalidRes.json(), { detail: 'BV 号格式错误' })
-
-    const validRes = await app.inject({
+  it('POST /api/videos/:bvid/analysis/stop 未携带凭证返回 401', async () => {
+    const res = await app.inject({
       method: 'POST',
       url: '/api/videos/BV1xx411c7mD/analysis/stop',
     })
-    assert.equal(validRes.statusCode, 200)
-    assert.deepEqual(validRes.json(), {
-      message: '当前没有正在运行的分析任务',
-      bvid: 'BV1xx411c7mD',
-      stopped: false,
-    })
+    assert.equal(res.statusCode, 401)
+    assert.deepEqual(res.json(), { detail: '未登录' })
   })
 
   it('POST /api/recommend 校验 duration_min > duration_max 返回 400', async () => {
@@ -326,37 +329,174 @@ describe('Fastify HTTP 路由与参数校验', () => {
       assert.equal(updateRes.statusCode, 200)
       assert.equal(updateRes.json().avatar, newAvatar)
 
-      // 5. 获取并清空搜索历史
-      const historyRes = await app.inject({
-        method: 'GET',
-        url: '/api/user/search_history',
-        headers: { authorization: `Bearer ${token}` },
-      })
-      assert.equal(historyRes.statusCode, 200)
-      assert.deepEqual(historyRes.json().history, [])
-
-      const clearRes = await app.inject({
-        method: 'DELETE',
-        url: '/api/user/search_history',
-        headers: { authorization: `Bearer ${token}` },
-      })
-      assert.equal(clearRes.statusCode, 200)
-      assert.deepEqual(clearRes.json(), { message: '已清空搜索历史' })
-
-      // 6. 视频列表接口可正常响应
+      // 5. 视频列表接口可正常响应
       const videosRes = await app.inject({
         method: 'GET',
         url: '/api/videos?page=1&page_size=5',
       })
       assert.equal(videosRes.statusCode, 200)
       assert.ok(Array.isArray(videosRes.json().videos))
+
+      // 7. 接口文档 Swagger OpenAPI JSON 可正常访问
+      const docsJsonRes = await app.inject({
+        method: 'GET',
+        url: '/docs/json',
+      })
+      assert.equal(docsJsonRes.statusCode, 200)
+      const openApiSpec = docsJsonRes.json()
+      assert.ok(openApiSpec.paths && openApiSpec.paths['/api/bilibili/cookies/browser-login'])
+
+      // 8. Bilibili Cookie 管理流程（仅加密落库、接口绝不暴露 Cookie 内容）
+      const testUserRow = await prisma.user.findUnique({
+        where: { username: testUser },
+        select: { id: true },
+      })
+      const encryptedSeed = encryptCookieValue(
+        'SESSDATA=test_sessdata_123456; bili_jct=test_jct_7890;',
+      )
+      await prisma.bilibiliCookie.create({
+        data: {
+          user_id: testUserRow.id,
+          name: '主号',
+          cookie_value: encryptedSeed,
+          remark: '测试用途',
+          is_active: true,
+        },
+      })
+
+      // 列表查询：只返回元数据，不暴露 cookie_value / cookie_preview
+      const listCookieRes = await app.inject({
+        method: 'GET',
+        url: '/api/bilibili/cookies?is_active=true',
+        headers: { authorization: `Bearer ${token}` },
+      })
+      assert.equal(listCookieRes.statusCode, 200)
+      assert.equal(listCookieRes.json().total, 1)
+      const listedCookie = listCookieRes.json().items[0]
+      assert.equal(listedCookie.name, '主号')
+      assert.equal(listedCookie.cookie_value, undefined)
+      assert.equal(listedCookie.cookie_preview, undefined)
+
+      // 校验数据库中实际存储的是密文而非明文
+      const rawCookieRow = await prisma.bilibiliCookie.findUnique({
+        where: { id: BigInt(listedCookie.id) },
+        select: { cookie_value: true },
+      })
+      assert.ok(rawCookieRow)
+      assert.ok(String(rawCookieRow.cookie_value).startsWith('enc:v1:'))
+      assert.equal(String(rawCookieRow.cookie_value).includes('test_sessdata_123456'), false)
+
+      // 详情查询：同样不返回 cookie_value / cookie_preview
+      const detailCookieRes = await app.inject({
+        method: 'GET',
+        url: `/api/bilibili/cookies/${listedCookie.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      })
+      assert.equal(detailCookieRes.statusCode, 200)
+      assert.equal(detailCookieRes.json().cookie_value, undefined)
+      assert.equal(detailCookieRes.json().cookie_preview, undefined)
+
+      // 跨用户隔离校验：其他账号无法查看、修改或删除当前用户的 Cookie
+      const otherUser = `t${String(Date.now()).slice(-7)}b`
+      try {
+        const otherRegRes = await app.inject({
+          method: 'POST',
+          url: '/api/auth/register',
+          payload: {
+            username: otherUser,
+            password: 'Password123',
+            confirm_password: 'Password123',
+          },
+        })
+        assert.equal(otherRegRes.statusCode, 201)
+        const otherToken = otherRegRes.json().token
+
+        const otherListRes = await app.inject({
+          method: 'GET',
+          url: '/api/bilibili/cookies',
+          headers: { authorization: `Bearer ${otherToken}` },
+        })
+        assert.equal(otherListRes.statusCode, 200)
+        assert.equal(otherListRes.json().total, 0)
+
+        const otherGetRes = await app.inject({
+          method: 'GET',
+          url: `/api/bilibili/cookies/${listedCookie.id}`,
+          headers: { authorization: `Bearer ${otherToken}` },
+        })
+        assert.equal(otherGetRes.statusCode, 404)
+
+        const otherPutRes = await app.inject({
+          method: 'PUT',
+          url: `/api/bilibili/cookies/${listedCookie.id}`,
+          headers: { authorization: `Bearer ${otherToken}` },
+          payload: { name: '越权修改' },
+        })
+        assert.equal(otherPutRes.statusCode, 404)
+
+        const otherDelRes = await app.inject({
+          method: 'DELETE',
+          url: `/api/bilibili/cookies/${listedCookie.id}`,
+          headers: { authorization: `Bearer ${otherToken}` },
+        })
+        assert.equal(otherDelRes.statusCode, 404)
+      } finally {
+        await prisma.loginAttempt.deleteMany({
+          where: { username: otherUser },
+        })
+        await prisma.user.deleteMany({
+          where: { username: otherUser },
+        })
+      }
+
+      // 拒绝通过 PUT 手动修改 cookie_value
+      const rejectValueUpdateRes = await app.inject({
+        method: 'PUT',
+        url: `/api/bilibili/cookies/${listedCookie.id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          cookie_value: 'SESSDATA=manual_override;',
+        },
+      })
+      assert.equal(rejectValueUpdateRes.statusCode, 422)
+
+      // 更新元数据（名称、备注、启用状态）
+      const updateCookieRes = await app.inject({
+        method: 'PUT',
+        url: `/api/bilibili/cookies/${listedCookie.id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          name: '主号-已更新',
+          remark: '更新备注',
+          is_active: false,
+        },
+      })
+      assert.equal(updateCookieRes.statusCode, 200)
+      assert.equal(updateCookieRes.json().name, '主号-已更新')
+      assert.equal(updateCookieRes.json().is_active, false)
+
+      // 删除 Cookie
+      const deleteCookieRes = await app.inject({
+        method: 'DELETE',
+        url: `/api/bilibili/cookies/${listedCookie.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      })
+      assert.equal(deleteCookieRes.statusCode, 200)
+
+      // 删除后再查返回 404
+      const missingCookieRes = await app.inject({
+        method: 'GET',
+        url: `/api/bilibili/cookies/${listedCookie.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      })
+      assert.equal(missingCookieRes.statusCode, 404)
     } finally {
       const existingUser = await prisma.user.findUnique({
         where: { username: testUser },
         select: { id: true },
       })
       if (existingUser) {
-        await prisma.searchHistory.deleteMany({
+        await prisma.bilibiliCookie.deleteMany({
           where: { user_id: existingUser.id },
         })
       }

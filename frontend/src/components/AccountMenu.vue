@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   LogOut,
+  Settings,
   UserRound,
 } from '@lucide/vue'
 
@@ -188,6 +189,11 @@ onBeforeUnmount(() => {
           <RouterLink role="menuitem" to="/user" @click="closeAccountMenu()">
             <UserRound :size="19" aria-hidden="true" />
             <span>个人中心</span>
+            <ChevronRight :size="17" aria-hidden="true" />
+          </RouterLink>
+          <RouterLink role="menuitem" to="/settings" @click="closeAccountMenu()">
+            <Settings :size="19" aria-hidden="true" />
+            <span>Cookie 管理</span>
             <ChevronRight :size="17" aria-hidden="true" />
           </RouterLink>
         </nav>

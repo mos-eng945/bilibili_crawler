@@ -74,6 +74,7 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
   const token = 'test-token'
   const account = { username: 'reader', password: 'abc12345' }
   const profile = { avatar: 'https://example.com/avatar.png' }
+  const cookieUpdate = { name: '主号-新', is_active: false }
   const recommendation = { query: 'Python', limit: 5 }
   const cases = [
     ['getHealth', [], 'GET', '/api/health'],
@@ -82,8 +83,15 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['logoutAccount', [token], 'POST', '/api/auth/logout', token],
     ['getProfile', [token], 'GET', '/api/user/profile', token],
     ['updateProfile', [token, profile], 'PUT', '/api/user/profile', token, profile],
-    ['getSearchHistory', [token], 'GET', '/api/user/search_history', token],
-    ['clearSearchHistory', [token], 'DELETE', '/api/user/search_history', token],
+    ['getBilibiliCookies', [token], 'GET', '/api/bilibili/cookies', token],
+    ['getBilibiliCookie', [12, token], 'GET', '/api/bilibili/cookies/12', token],
+    ['updateBilibiliCookie', [12, token, cookieUpdate], 'PUT', '/api/bilibili/cookies/12', token, cookieUpdate],
+    ['deleteBilibiliCookie', [12, token], 'DELETE', '/api/bilibili/cookies/12', token],
+    ['browserLoginBilibiliCookie', [token, {}], 'POST', '/api/bilibili/cookies/browser-login', token, {}],
+    ['getTasks', [token], 'GET', '/api/tasks', token],
+    ['getTask', [9, token], 'GET', '/api/tasks/9', token],
+    ['clearTasks', [token], 'DELETE', '/api/tasks', token],
+    ['retryTask', [9, token], 'POST', '/api/tasks/9/retry', token],
     ['getCategories', [], 'GET', '/api/categories'],
     ['getVideos', [], 'GET', '/api/videos'],
     ['getUpVideos', ['123456'], 'GET', '/api/up/123456/videos'],
@@ -93,8 +101,11 @@ test('全部接口使用约定的地址、HTTP 方法、请求体和身份凭证
     ['getVideoDanmaku', ['BV-demo'], 'GET', '/api/videos/BV-demo/danmaku?cursor=0&limit=50'],
     ['getVideoSubtitles', ['BV-demo'], 'GET', '/api/videos/BV-demo/subtitles'],
     ['getVideoAnalysis', ['BV-demo'], 'GET', '/api/videos/BV-demo/analysis'],
+    ['runVideoAnalysis', ['BV-demo'], 'POST', '/api/videos/BV-demo/analysis'],
     ['getVideoFull', ['BV-demo', { query: 'Python' }], 'GET', '/api/videos/BV-demo/full?query=Python'],
     ['stopVideoAnalysis', ['BV-demo'], 'POST', '/api/videos/BV-demo/analysis/stop'],
+    ['stopVideoCrawl', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/stop'],
+    ['crawlVideoAll', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl'],
     ['crawlVideoInfo', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/info'],
     ['crawlVideoComments', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/comments'],
     ['crawlVideoDanmaku', ['BV-demo'], 'POST', '/api/videos/BV-demo/crawl/danmaku'],
@@ -165,8 +176,8 @@ test('缺少凭证或必要路径参数时不发送请求', async () => {
   globalThis.fetch = async () => assert.fail('不应发送请求')
   await assert.rejects(api.getProfile(''), /请先登录/)
   await assert.rejects(api.updateProfile('', { avatar: 'avatar' }), /请先登录/)
-  await assert.rejects(api.getSearchHistory(''), /请先登录/)
-  await assert.rejects(api.clearSearchHistory(''), /请先登录/)
+  await assert.rejects(api.getTasks(''), /请先登录/)
+  await assert.rejects(api.clearTasks(''), /请先登录/)
   await assert.rejects(api.getVideoAnalysis(' '), /请输入视频 BV 号/)
   await assert.rejects(api.getVideoFull(' '), /请输入视频 BV 号/)
   await assert.rejects(api.stopVideoAnalysis(' '), /请输入视频 BV 号/)
@@ -201,7 +212,7 @@ test('当前凭证返回 401 时退出，旧凭证或登录失败不影响新会
   let finishRequest
   globalThis.fetch = () => new Promise((resolve) => { finishRequest = resolve })
   auth.setSession('old-token', false)
-  const oldRequest = api.getSearchHistory('old-token')
+  const oldRequest = api.getTasks('old-token')
   auth.setSession('new-token', true)
   finishRequest(jsonResponse({ detail: '旧凭证失效' }, 401))
   await assert.rejects(oldRequest, /旧凭证失效/)
@@ -218,7 +229,7 @@ test('统一处理参数错误、非 JSON 错误、空响应和网络故障', as
   globalThis.fetch = async () => new Response('Bad Gateway', { status: 502 })
   await assert.rejects(api.getCategories(), /请求失败/)
   globalThis.fetch = async () => new Response(null, { status: 204 })
-  assert.deepEqual(await api.clearSearchHistory('token'), {})
+  assert.deepEqual(await api.clearTasks('token'), {})
 
   auth.setSession('valid-token', false)
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }

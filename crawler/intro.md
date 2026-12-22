@@ -107,7 +107,7 @@ w_rid=基于排序参数和 mixin_key 计算的 MD5
 | 用途 | 页面 | 调用位置 |
 | --- | --- | --- |
 | 人工登录 | [`https://www.bilibili.com/`](https://www.bilibili.com/) | `login.py` |
-| 打开视频并触发弹幕请求 | [`https://www.bilibili.com/video/BV1GJ411x7h7?p=1`](https://www.bilibili.com/video/BV1GJ411x7h7?p=1) | `crawler_dm.py` |
+| 调试打开接口 | 任意接口 URL | `bilibili_api.py` (`open_in_browser`) |
 
 ### 动态字幕地址
 
@@ -216,7 +216,7 @@ python qt_app.py
 | `-c` | `--comments` | 采集一级评论 |
 | `-s` | `--subtitles` | 采集软字幕 |
 | `-d` | `--danmaku` | 采集弹幕 |
-| `-a` | `--all` | 依次采集信息、字幕、弹幕和评论 |
+| `-a` | `--all` | 并行采集视频信息、字幕、弹幕和一级评论 |
 | `-k` | `--keyword` | 按关键词搜索视频 |
 | `-m` | `--mid` | 采集指定 UP 主的全部公开视频 |
 | `-H` | `--hot-search` | 遍历热搜词搜索视频 |
@@ -227,10 +227,12 @@ python qt_app.py
 | --- | --- | --- |
 | `-p` | 无 | 字幕或弹幕分 P 范围 |
 | `--search-page` | 无 | 关键词搜索页范围，单值 `10` 表示 `1-10` |
-| `--page-size` | `50` | 关键词搜索、热搜搜索和 UP 主视频默认 `50`；最大 `50` |
-| `-w` | `2` | 关键词搜索、UP 主视频或热搜关键词内部并发数，限制在 `1` 到 `5` |
+| `--page-size` | `30` / `50` | 关键词搜索和热搜默认 `30`，UP 主视频默认 `50`；最大 `50` |
+| `-w` | `2` | 关键词搜索、UP 主视频或热搜并发线程数，限制在 `1` 到 `5` |
 | `--limit` | `10` | 参与搜索的热搜词数量，最大 `50` |
 | `--language` | 无 | 字幕语言，例如 `zh-CN` 或 `ai-zh` |
+| `--with-details` | `False` | 粗爬（`-k` / `-m` / `-H`）完成后，对发现的每个 BVID 执行精爬 |
+| `--detail-workers` | `3` | 精爬时同时处理的 BVID 数量，最大 `5`，需配合 `--with-details` 使用 |
 
 首次运行或登录失效时，任意需要登录的命令都会打开可用浏览器，等待人工
 登录，并保存新的 `bilibili_state.json`。
@@ -248,10 +250,7 @@ bilibili -l
 # 单独采集视频信息
 bilibili -i BV1GJ411x7h7
 
-# 单独采集一级评论
-bilibili -c BV1GJ411x7h7
-
-# 按时间排序采集评论
+# 单独采集一级评论（固定按时间排序）
 bilibili -c BV1GJ411x7h7
 
 # 采集 P1-P3 的指定语言文字稿
@@ -260,11 +259,14 @@ bilibili -s BV1GJ411x7h7 -p 1,3 --language ai-zh
 # 采集 P1-P3 的弹幕
 bilibili -d BV1GJ411x7h7 -p 1,3
 
-# 依次执行视频信息、字幕、弹幕和评论
+# 并行执行视频信息、字幕、弹幕和评论
 bilibili -a BV1GJ411x7h7
 
 # 搜索关键词
 bilibili -k "Python 教程"
+
+# 搜索关键词并对结果视频执行精爬
+bilibili -k "Python 教程" --with-details --detail-workers 3
 
 # 采集搜索结果的第 2-4 页
 bilibili -k "Python 教程" --search-page 2,4
@@ -300,10 +302,11 @@ bilibili -k "Python" --search-page 2,4
 | `bilibili_api.py` | HTTP 请求、WBI 签名，以及视频、评论、字幕、弹幕和搜索接口 |
 | `crawler_info.py` | 保存视频信息和 UP 主粉丝数 |
 | `crawler_comment.py` | 使用 WBI 游标采集一级评论 |
-| `crawler_search.py` | 关键词视频搜索 |
-| `crawler_hot.py` | 热搜批量视频搜索 |
-| `crawler_up.py` | UP 主全部公开视频 |
-| `crawler_common.py` | 爬虫共用的请求、并发、数据构建，以及文件名/时间戳等文件输出工具 |
+| `crawler_search.py` | 关键词视频搜索（支持可选精爬） |
+| `crawler_hot.py` | 热搜批量视频搜索（支持可选精爬） |
+| `crawler_up.py` | UP 主全部公开视频（支持可选精爬） |
+| `crawler_for.py` | 单视频 4 路并行精爬、批量 BVID 并发精爬及从已有 CSV 读取 BVID |
+| `crawler_common.py` | 爬虫共用的请求重试、并发、日志、分区映射、数据构建及文件输出工具 |
 | `crawler_subtitle.py` | 下载软字幕并转换 SRT |
 | `crawler_dm.py` | 直连弹幕分段接口采集弹幕 |
 | `dm.proto` | 弹幕 Protobuf 结构定义 |
@@ -329,8 +332,7 @@ bilibili -k "Python" --search-page 2,4
 4. 各爬虫根据视频接口返回的 `owner`、`title` 和 `bvid` 生成同一个视频目录。
 5. 结果写入视频目录，已有文件会被同名新文件覆盖。
 
-`-a` 依次执行视频信息、字幕、弹幕和评论，不包含搜索、UP 主视频和热搜搜索。
-评论采集最慢，放在最后执行。
+`-a` 通过 `crawler_for.run_video_all()` 先预热 `video_info`、`video_dir`、`cookie` 和 `mixin_key`，再使用 4 个线程并行执行视频信息、字幕、弹幕和一级评论采集，不包含搜索、UP 主视频和热搜搜索。
 
 ### 搜索采集
 
@@ -338,7 +340,8 @@ bilibili -k "Python" --search-page 2,4
 
 - 不能与 `-i`、`-c`、`-s`、`-d` 或 `-a` 同时使用。
 - `-k`、`-m` 和 `-H` 不能同时使用。
-- 搜索结果保存到 `output/search/`，不放入视频目录。
+- 粗爬结果分别保存到 `output/关键词搜索/`、`output/UP主/`、`output/热搜/`，不放入 `output/video/`。
+- 传入 `--with-details` 时，会在粗爬完成后调用 `crawler_for.crawl_bvids()` 对发现的 BVID 并发执行精爬，并输出到对应任务目录下的 `视频详情/`。
 
 ### 图形界面任务
 
@@ -390,20 +393,27 @@ WBI 密钥和视频信息由 `session.py` 的 `Session` / `VideoSession` 持有�
 
 ### HTTP 请求
 
-`bilibili_api.py` 用标准库 `http.client` 发请求，并按线程缓存连接复用。
-底层的 `_request(url, cookie, accept)` 返回 `(状态码, 原始响应字节)`，上面
-分两层：
+`bilibili_api.py` 用标准库 `http.client` 发请求，按线程和 `(scheme, host, port)`
+缓存复用长连接，并内置以下机制：
 
-- `request_json(url, cookie)`：解析 JSON，检查 `code`，只返回 `data`。
-- `request_bytes(url, cookie)`：返回原始字节，`HTTP 304` 按空结果处理，
-  弹幕分段接口用它。
+- `_request(url, cookie, accept)`：发送 GET 请求并返回 `(状态码, 解压后字节)`。
+  支持 `gzip`/`deflate` 自动解压；复用连接异常时自动重建并重试 1 次。
+- `request_json(url, cookie)`：调用 `_request()`，解析 JSON 并检查 `code == 0`，
+  返回 `data` 字典。
+- `_AdaptiveRateLimiter`（全局实例 `_RATE_LIMITER`）：正常无延迟放行；遇到
+  HTTP `412`/`429`、接口错误码 `-412`/`-509`/`-799` 或 `v_voucher` 风控时，将
+  请求间隔从 `0.15s` 倍增至上限 `1.5s`；连续成功 10 次后按 `0.7` 倍衰减直至归零。
+- 跨线程轻量内存缓存：WBI `mixin_key` 按 cookie 的 SHA-256 哈希缓存 1800 秒，
+  UP 主粉丝数缓存 600 秒；可通过 `clear_api_caches()` 清空。
 
 请求统一设置：
 
 - `Cookie`
 - `User-Agent: Mozilla/5.0`
 - `Referer: https://www.bilibili.com/`
-- 请求超时：20 秒；连接层异常最多尝试 2 次
+- `Accept-Encoding: gzip, deflate`
+- `Connection: keep-alive`
+- 请求超时：20 秒；复用连接失效时最多重建重试 1 次
 
 Bilibili JSON 接口通常返回：
 
@@ -506,19 +516,20 @@ Bilibili JSON 接口通常返回：
 ### 输出路径
 
 输出目录常量（`OUTPUT_DIR`、`VIDEO_OUTPUT_DIR`、`SEARCH_OUTPUT_DIR`、
-`UP_OUTPUT_DIR`、`HOT_OUTPUT_DIR`）统一定义在 `config.py`；文件名和时间戳
-工具（`safe_filename`、`run_timestamp`、`timestamped_path`）在
-`crawler_common.py`。各目录构造函数就近放在使用它的模块里：
+`UP_OUTPUT_DIR`、`HOT_OUTPUT_DIR`）统一定义在 `config.py`（支持通过环境变量
+`BILIBILI_DATA_DIR` 覆盖数据根目录）；文件名和时间戳工具（`safe_filename`、
+`run_timestamp`、`timestamped_path`）在 `crawler_common.py`。各目录构造函数
+就近放在使用它的模块里：
 
 | 函数 | 所在模块 | 作用 |
 | --- | --- | --- |
-| `safe_filename(value)` | `crawler_common.py` | 替换 Windows 文件名非法字符，并清理末尾空格和句点 |
+| `safe_filename(value, max_length=None)` | `crawler_common.py` | 替换 Windows 文件名非法字符，清理末尾空格和句点，并支持长度截断 |
 | `timestamped_path(...)` / `run_timestamp()` | `crawler_common.py` | 生成带运行时间的文件名 |
-| `get_video_dir(video_info)` | `session.py` | 生成 `output/video/{BV号}_{UP主}/` |
-| `get_danmaku_paths(video_dir, pages)` | `crawler_dm.py` | 生成每个分 P 的弹幕 CSV 路径 |
-| `get_search_dir(keyword)` | `crawler_search.py` | 生成 `output/search/{关键词}/` |
-| `get_up_dir(mid, name)` | `crawler_up.py` | 生成 `output/up/{MID}+{名字}/` |
-| `get_hot_run_dir(run_time)` | `crawler_hot.py` | 生成 `output/hot/{运行时间}/` |
+| `get_video_dir(video_info, output_root=None)` | `session.py` | 默认生成 `output/video/{BV号}_{UP主}/`；传入 `output_root`（精爬）时生成 `{output_root}/{标题}_{BV号}_{UP主}/` |
+| `get_danmaku_paths(video_dir, pages, structured_output=False)` | `crawler_dm.py` | 生成每个分 P 的弹幕 CSV 路径（精爬时为 `danmaku/p{分P}.csv`） |
+| `get_search_dir(keyword, ...)` | `crawler_search.py` | 默认生成 `output/关键词搜索/{关键词}+{运行时间}/` |
+| `get_up_dir(mid, name, ...)` | `crawler_up.py` | 生成 `output/UP主/{MID}+{名字}+{运行时间}/` |
+| `get_hot_run_dir(run_time)` | `crawler_hot.py` | 生成 `output/热搜/{运行时间}/` |
 
 界面回查用的 `video_project_dir()`、`search_project_dir()`、`find_user_dir()`、
 `hot_project_dir()`、`latest_search_keyword()`、`latest_user_mid()` 放在
@@ -552,18 +563,29 @@ Bilibili JSON 接口通常返回：
 
 | 字段 | 含义 |
 | --- | --- |
+| `bvid` | 视频 BV 号 |
+| `aid` | 视频 AV 号 |
+| `mid` | UP 主用户 ID |
 | `title` | 视频标题 |
+| `description` | 视频简介 |
+| `cover_url` | 视频封面 HTTPS 地址 |
+| `published_at` | 发布时间（`pubdate`），ISO 8601 格式 |
+| `created_at` | 投稿创建时间（`ctime`），ISO 8601 格式 |
+| `duration_seconds` | 视频总时长，单位秒 |
+| `videos` | 分 P 总数 |
+| `tid` | 分区编号 |
+| `partition` | 分区名称（通过 `crawler_common.ZONE_NAMES` 映射） |
+| `up_name` | UP 主昵称 |
+| `up_face` | UP 主头像地址 |
+| `up_follower_count` | UP 主粉丝数 |
+| `view` | 播放数 |
 | `like` | 点赞数 |
 | `coin` | 投币数 |
 | `favorite` | 收藏数 |
-| `share` | 分享数 |
-| `published_at` | 发布时间，ISO 8601 格式 |
-| `view` | 播放数 |
-| `description` | 视频简介 |
-| `up_name` | UP 主昵称 |
 | `reply` | 视频总评论数，包含一级评论下面的子评论 |
+| `share` | 分享数 |
 | `danmaku` | 弹幕数 |
-| `up_follower_count` | UP 主粉丝数 |
+| `pages` | 分 P 列表，每项包含 `page`、`cid`、`part`、`duration` |
 
 `VideoInfoCrawler(session).run()` 返回 `video_info.json` 的完整路径。
 
@@ -678,16 +700,24 @@ Bilibili JSON 接口通常返回：
 
 ### 输出文件
 
+独立采集时为：
+
 ```text
 comments_{BV号}.csv
+```
+
+精爬模式（`structured_output=True`）时为：
+
+```text
+comments.csv
 ```
 
 CSV 列顺序与 `parse_comment()` 的输出字段一致，其中 `image_urls` 会使用
 `|` 连接多个图片地址。
 
-`CommentCrawler(session, page_size=30).run()` 返回 CSV 的完整路径。
-采集过程中会逐页追加结果。评论使用 WBI 游标分页，必须顺序请求，因此没有
-并发参数。
+`CommentCrawler(session).run()` 返回 CSV 的完整路径（每页固定 30 条）。
+采集过程中在内存按 `rpid` 去重，全部页抓取完成后按 `ctime_text` 倒序排列并
+一次性写入 CSV。评论使用 WBI 游标分页，必须顺序请求，因此没有并发参数。
 
 ## 视频搜索
 
@@ -715,16 +745,18 @@ CSV 列顺序与 `parse_comment()` 的输出字段一致，其中 `image_urls` �
 
 ### 并发与重试
 
-`run_concurrently()` 在并发数大于 `1` 时使用 `ThreadPoolExecutor` 处理输入，
-并按原顺序返回结果；并发数为 `1` 时直接顺序执行，不创建线程池。
+`run_concurrently()` 使用 `ThreadPoolExecutor` 按 `min(workers, total)` 并发
+执行任务，并按原输入顺序返回结果；支持 `ordered_logs=True` 先缓存各任务日志
+再按顺序整组输出。
 
-`request_with_retry()` 捕获 `RuntimeError`，最多尝试五次：
+`request_with_retry()` 捕获 `RuntimeError`，最多尝试 5 次，并按错误类型区分处理：
 
-- 第 1 次失败后等待 1 秒。
-- 第 2 次失败后等待 2 秒。
-- 第 3 次失败后等待 3 秒。
-- 第 4 次失败后等待 4 秒。
-- 第 5 次失败时重新抛出异常。
+- 确定性错误（`code=-404`、`-403`、`62002`、`62004`、`12002`、`HTTP 404`）：
+  立即抛出异常，不重试。
+- 限流/风控错误（`HTTP 412`/`429`、`code=-412`/`-509`/`-799`、`v_voucher`）：
+  按 `1 * attempt` 秒退避（1、2、3、4 秒）。
+- 其他 `RuntimeError`：按 `0.25 * attempt` 秒退避（0.25、0.5、0.75、1.0 秒）。
+- 第 5 次仍失败时重新抛出异常。
 
 粉丝数使用安全包装函数。单个粉丝请求失败时不会中断整个搜索任务，而是
 将对应作者的粉丝数回退为 `0`。
@@ -745,7 +777,7 @@ CSV 列顺序与 `parse_comment()` 的输出字段一致，其中 `image_urls` �
 | `like` | 点赞数 |
 | `comment_count` | 评论数 |
 | `favorite_count` | 收藏数 |
-| `share_count` | 分享数 |
+| `share_count` | 分享数（仅 UP 主视频 CSV 包含；关键词搜索接口不返回分享数，输出时已省略该列） |
 | `author_follower_count` | UP 主粉丝数 |
 | `play_count` | 播放数 |
 | `danmaku_count` | 弹幕数 |
@@ -755,29 +787,33 @@ CSV 列顺序与 `parse_comment()` 的输出字段一致，其中 `image_urls` �
 
 ### UP 主全部视频
 
-`UpVideosCrawler(session, mid, page_size=50, workers=2).run()` 通过 UP 主
-`mid` 读取其公开视频列表。第一次请求取得总数后，剩余分页并发抓取，并按
-`bvid` 去重。CSV 字段与关键词搜索一致，输出到：
+`UpVideosCrawler(session, mid, page_size=50, workers=2, with_details=False, detail_workers=3).run()`
+通过 UP 主 `mid` 读取其公开视频列表。第一次请求取得总数后，剩余分页并发抓取并按
+`bvid` 去重，再并发调用视频详情接口补齐互动统计、标签与分区。输出到：
 
 ```text
-output/up/{MID}+{UP主名字}/videos_{时间}_{数据量}.csv
+output/UP主/{MID}+{UP主名字}+{运行时间}/videos_{时间}_{数据量}.csv
 ```
 
-命令行使用 `bilibili -m MID`，可通过 `--page-size` 调整每页数量，最大为
-`50`，通过 `-w` 调整并发数量。
+命令行使用 `bilibili -m MID`，可通过 `--page-size` 调整每页数量（最大 `50`），
+通过 `-w` 调整并发数量，通过 `--with-details` 和 `--detail-workers` 对采集到的
+所有视频继续执行精爬（会复用已获取的视频详情和粉丝数，避免重复请求），结果
+保存在同目录下的 `视频详情/`。
 
 ### 热搜搜索
 
-`HotSearchCrawler(session, limit=10, page=1, pages=1, page_size=50, workers=2)`：
+`HotSearchCrawler(session, limit=10, page=1, pages=1, page_size=30, workers=2, with_details=False, detail_workers=3)`：
 
 1. 请求热搜列表。
-2. 按榜单顺序串行处理热搜词。
-3. 单个热搜词内部按 `workers` 并发请求搜索页和作者信息。
-4. 单个热搜词失败时记录错误并继续处理后续词。
-5. 写入 `hot_list.csv` 和每个关键词的搜索 CSV。
+2. 按 `workers` 并发执行各热搜词的 `SearchCrawler` 视频搜索。
+3. 单个热搜词失败时记录错误并继续处理后续词。
+4. 写入 `hot_list.csv` 和每个关键词的搜索 CSV。
+5. 当 `with_details=True` 时，对本次发现的 BVID 全局去重，调用
+   `crawler_for.crawl_bvids()` 并发精爬每个视频的信息、字幕、弹幕和一级评论，
+   输出到对应关键词目录下的 `视频详情/`。
 
 命令行 `-H` 不支持 `--search-page`，固定对每个热搜词只搜索第 1 页。CLI 可调整
-`--limit`、`--page-size` 和 `-w`。
+`--limit`、`--page-size`、`-w`、`--with-details` 和 `--detail-workers`。
 
 `hot_list.csv` 字段：
 
@@ -795,14 +831,14 @@ output/up/{MID}+{UP主名字}/videos_{时间}_{数据量}.csv
 普通搜索：
 
 ```text
-output/search/{关键词}/search_{时间}_{数据量}.csv
+output/关键词搜索/{关键词}+{运行时间}/search_{时间}_{数据量}.csv
 ```
 
 热搜搜索：
 
 ```text
-output/hot/{运行时间}/{热搜词}/search_{时间}_{数据量}.csv
-output/hot/{运行时间}/hot_list.csv
+output/热搜/{运行时间}/关键词/{热搜词}/search_{时间}_{数据量}.csv
+output/热搜/{运行时间}/hot_list.csv
 ```
 
 运行时间格式为 `YYYYMMDD_HHMMSS`。
@@ -815,9 +851,9 @@ JSON 和 SRT。
 ### 采集流程
 
 1. 读取 Cookie 和 WBI 密钥。
-2. 获取视频详情和所有分 P。
+2. 获取视频详情和所有分 P（多分 P 时按最多 `4` 线程并发处理）。
 3. 对每个分 P 调用 [`/x/player/wbi/v2`](https://api.bilibili.com/x/player/wbi/v2?bvid=BV1GJ411x7h7&cid=137649199)。
-4. 读取字幕轨道的 `subtitle_url` 并下载 JSON。
+4. 读取字幕轨道的 `subtitle_url`，通过 `bilibili_api._request()`（复用长连接和 gzip 压缩）下载 JSON。
 5. 保存原始字幕数据，并生成 SRT。
 
 `-p START,END` 可以限制分 P 范围，`--language` 可以限制语言，例如
@@ -869,11 +905,18 @@ OCR 结果可能有错字，时间轴精度取决于抽样频率和视频中的�
 
 ### 保存函数
 
-`save_subtitle()` 为每条字幕轨道生成：
+`save_subtitle()` 在独立采集模式下为每条字幕轨道生成：
 
 ```text
 subtitle_{BV号}_p{分P}_{语言}.json
 subtitle_{BV号}_p{分P}_{语言}.srt
+```
+
+在精爬模式（`structured_output=True`）下生成：
+
+```text
+subtitles/{语言}/p{分P}.json
+subtitles/{语言}/p{分P}.srt
 ```
 
 JSON 外层字段：
@@ -925,23 +968,22 @@ JSON 外层字段：
 
 ### 采集流程
 
-1. 从视频信息取每个分 P 的 `cid`、`aid` 和时长。
+1. 从视频信息取每个分 P 的 `cid`、`aid` 和时长（多分 P 时按最多 `3` 线程并发采集）。
 2. 按每段 360 秒计算总段数 `ceil(duration / 360)`。
-3. 逐段请求：带 `segment_index`、`pull_mode=1` 和该段的 `ps`、`pe`（毫秒），
-   一起做 WBI 签名。
+3. 单分 P 内按最多 `4` 线程并发请求各分段：带 `segment_index`、`pull_mode=1` 和该段的 `ps`、`pe`（毫秒），一起做 WBI 签名。
 4. 解码 Protobuf。
 5. 按弹幕 ID、时间点和内容去重。
-6. 追加写入 CSV；分段越界时接口返回 304，按空结果处理。
+6. 按分段顺序写入 CSV；分段越界时接口返回 304，按空结果处理。
 
 采集结果可能受网络状态、登录状态和接口风控影响。每段请求复用
-`request_with_retry()`（最多五次，失败后等 1、2、3、4 秒），重试耗尽才算一段
-失败；分段之间停顿 `0.5` 秒，连续三段失败时中止该分 P。
+`request_with_retry()`，重试耗尽才算一段失败；连续三段失败时中止该分 P。
 
 ### 弹幕 CSV 字段
 
 | 列名 | 含义 |
 | --- | --- |
 | `弹幕id` | 弹幕唯一 ID |
+| `分P CID` | 当前分 P 的 `cid` |
 | `出现时间` | 弹幕在视频中的出现时间，格式 `HH:MM:SS` |
 | `权重` | 弹幕权重，越高越优先 |
 | `内容` | 弹幕文字，字幕弹幕为 JSON 参数 |
@@ -953,17 +995,19 @@ JSON 外层字段：
 
 ## 输出文件
 
-`output/` 下按类别分为四个平级目录：
+`output/` 下按类别分为四个平级目录（可通过环境变量 `BILIBILI_DATA_DIR` 指定根目录）：
 
 ```text
 output/
 ├── video/         单视频数据
-├── search/        关键词搜索
-├── up/            UP 主视频
-└── hot/           热搜搜索
+├── 关键词搜索/    关键词搜索
+├── UP主/          UP 主视频
+└── 热搜/          热搜搜索
 ```
 
 ### 视频目录
+
+独立采集模式：
 
 ```text
 output/video/
@@ -975,8 +1019,20 @@ output/video/
     └── danmaku_{分P标题}.csv
 ```
 
-弹幕文件按分 P 标题命名；标题为空时使用 `danmaku_p{分P号}.csv`，标题重复时
-追加 `_p{分P号}` 区分。
+精爬模式（通过 `--with-details` 落入 `视频详情/` 目录时使用结构化布局）：
+
+```text
+.../视频详情/
+└── {标题}_{BV号}_{UP主}/
+    ├── video_info.json
+    ├── comments.csv
+    ├── subtitles/{语言}/p1.json
+    ├── subtitles/{语言}/p1.srt
+    └── danmaku/p1.csv
+```
+
+独立模式下弹幕文件按分 P 标题命名；标题为空时使用 `danmaku_p{分P号}.csv`，
+标题重复时追加 `_p{分P号}` 区分。
 
 UP 主名和分 P 标题中的 `?`、`:`、`/`、`\`、`|`、`*` 等非法文件名字符会
 替换为 `_`。
@@ -984,35 +1040,39 @@ UP 主名和分 P 标题中的 `?`、`:`、`/`、`\`、`|`、`*` 等非法文件
 ### 搜索目录
 
 ```text
-output/search/
-└── {关键词}/
-    └── search_{时间}_{数据量}.csv
+output/关键词搜索/
+└── {关键词}+{运行时间}/
+    ├── search_{时间}_{数据量}.csv
+    └── 视频详情/                  # 仅 --with-details 时生成
 
-output/up/
-└── {MID}+{UP主名字}/
-    └── videos_{时间}_{数据量}.csv
+output/UP主/
+└── {MID}+{UP主名字}+{运行时间}/
+    ├── videos_{时间}_{数据量}.csv
+    └── 视频详情/                  # 仅 --with-details 时生成
 
-output/hot/
+output/热搜/
 └── {运行时间}/
     ├── hot_list.csv
-    └── {热搜词}/
-        └── search_{时间}_{数据量}.csv
+    └── 关键词/
+        └── {热搜词}/
+            ├── search_{时间}_{数据量}.csv
+            └── 视频详情/          # 仅 --with-details 时生成
 ```
 
-搜索数据不会写入视频目录。
+搜索数据不会写入 `output/video/`。
 
 ## 错误处理与重试
 
 | 模块 | 行为 |
 | --- | --- |
 | `login.py` | 服务端确认 Cookie 失效时重新登录；网络异常时先按已登录处理 |
+| `bilibili_api.py` | 复用长连接失效时自动重建重试 1 次；遇到 412/429、`-412`/`-509`/`-799` 或 `v_voucher` 时通过 `_AdaptiveRateLimiter` 自动退避（0.15s~1.5s），连续成功 10 次逐步恢复 |
+| `crawler_common.py` | `request_with_retry()` 对 404/403/62002/62004/12002 立即失败；限流错误退避 1/2/3/4 秒；其他错误退避 0.25/0.5/0.75/1.0 秒；最多尝试 5 次 |
 | `crawler_comment.py` | 评论页请求复用 `request_with_retry()` 重试 |
-| `crawler_common.py` | 搜索请求最多尝试五次，等待时间依次为 1、2、3、4 秒 |
-| `crawler_common.py` | 搜索结果直接生成数据行，粉丝数失败回退为 `0` |
+| `crawler_search.py` / `crawler_up.py` | 粉丝数获取失败回退为 `0`；UP 主视频详情获取失败时回退使用列表字段 |
 | `crawler_subtitle.py` | 单条字幕缺少 `subtitle_url` 时跳过 |
-| `crawler_dm.py` | 分段请求复用 `request_with_retry()`，连续三段失败后中止 |
-
-当前没有统一的全局限速器。批量搜索或大视频评论采集时，应主动降低并发数。
+| `crawler_dm.py` | 分段请求复用 `request_with_retry()`，连续三段失败后中止该分 P |
+| `crawler_for.py` | 批量精爬时单个 BVID 失败只记录错误信息，不中断其余 BVID |
 
 ## 已知限制
 
@@ -1028,7 +1088,7 @@ output/hot/
 - 硬字幕不支持直接采集，只能通过 OCR 近似识别。
 - 搜索接口不提供视频级官方热度，普通搜索 CSV 不包含 `heat_score`。
 - 热搜关键词的 `heat_score` 保存在 `hot_list.csv`，与视频热度不是同一指标。
-- 搜索接口不提供分享数，关键词搜索的 `share_count` 固定为 `0`。
+- 关键词搜索接口不提供分享数，搜索 CSV 已省略 `share_count` 列（UP 主视频会补充请求视频详情，因此包含 `share_count`）。
 - 旧字幕文件不会因为接口返回变化而自动删除。
 - 输出文件使用同名覆盖策略，不会自动创建历史版本。
 

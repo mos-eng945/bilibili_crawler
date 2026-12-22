@@ -1,4 +1,18 @@
+import { pinia, useAuthStore } from '@/stores'
 import { buildQuery, encodeBvid, requestApi } from './client'
+
+function resolveOptionalToken(options = {}) {
+  if (typeof options.token === 'string' && options.token.trim()) {
+    return options.token.trim()
+  }
+
+  const authStore = useAuthStore(pinia)
+  if (typeof authStore.token === 'string' && authStore.token.trim()) {
+    return authStore.token.trim()
+  }
+
+  return ''
+}
 
 export async function getCategories(options = {}) {
   return requestApi('/api/categories', { signal: options.signal })
@@ -31,7 +45,10 @@ export async function getUpVideos(mid, options = {}) {
     throw new Error('请输入有效的 UP 主 MID')
   }
 
-  return requestApi(`/api/up/${upId}/videos`, { signal: options.signal })
+  return requestApi(`/api/up/${upId}/videos`, {
+    token: resolveOptionalToken(options),
+    signal: options.signal,
+  })
 }
 
 // payload 支持 query、category_id、limit、page、weights 和 filters。
@@ -40,7 +57,7 @@ export async function recommendVideos(payload, options = {}) {
   return requestApi('/api/recommend', {
     method: 'POST',
     body: payload,
-    token: options.token,
+    token: resolveOptionalToken(options),
     signal: options.signal,
   })
 }
@@ -98,7 +115,18 @@ export async function getVideoAnalysis(bvid, options = {}) {
   })
 }
 
-// 获取视频完整数据；传入 query 时后端同时计算该视频的匹配度分。
+// 基于数据库内已采集的视频数据执行或重算分析（不触发外部爬取，无需 Cookie）。
+export async function runVideoAnalysis(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  const query = buildQuery({ query: options.query })
+  return requestApi(`/api/videos/${videoId}/analysis${query}`, {
+    method: 'POST',
+    token: resolveOptionalToken(options),
+    signal: options.signal,
+  })
+}
+
+// 纯只读获取视频完整数据；传入 query 时后端同时计算该视频的匹配度分。
 export async function getVideoFull(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   const query = buildQuery({ query: options.query })
@@ -107,17 +135,41 @@ export async function getVideoFull(bvid, options = {}) {
   })
 }
 
-export async function stopVideoAnalysis(bvid) {
+export async function stopVideoAnalysis(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   return requestApi(`/api/videos/${videoId}/analysis/stop`, {
     method: 'POST',
+    token: resolveOptionalToken(options),
+  })
+}
+
+export async function stopVideoCrawl(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl/stop`, {
+    method: 'POST',
+    token: resolveOptionalToken(options),
+  })
+}
+
+export async function crawlVideoAll(bvid, options = {}) {
+  const videoId = encodeBvid(bvid)
+  return requestApi(`/api/videos/${videoId}/crawl`, {
+    method: 'POST',
+    token: resolveOptionalToken(options),
+    signal: options.signal,
   })
 }
 
 export async function crawlVideoInfo(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
-  return requestApi(`/api/videos/${videoId}/crawl/info`, {
+  let asyncRest = ''
+  if (options.asyncRest === true) {
+    asyncRest = 'true'
+  }
+  const query = buildQuery({ async_rest: asyncRest })
+  return requestApi(`/api/videos/${videoId}/crawl/info${query}`, {
     method: 'POST',
+    token: resolveOptionalToken(options),
     signal: options.signal,
   })
 }
@@ -126,6 +178,7 @@ export async function crawlVideoComments(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   return requestApi(`/api/videos/${videoId}/crawl/comments`, {
     method: 'POST',
+    token: resolveOptionalToken(options),
     signal: options.signal,
   })
 }
@@ -134,6 +187,7 @@ export async function crawlVideoDanmaku(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   return requestApi(`/api/videos/${videoId}/crawl/danmaku`, {
     method: 'POST',
+    token: resolveOptionalToken(options),
     signal: options.signal,
   })
 }
@@ -142,6 +196,7 @@ export async function crawlVideoSubtitles(bvid, options = {}) {
   const videoId = encodeBvid(bvid)
   return requestApi(`/api/videos/${videoId}/crawl/subtitles`, {
     method: 'POST',
+    token: resolveOptionalToken(options),
     signal: options.signal,
   })
 }

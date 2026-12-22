@@ -444,13 +444,17 @@ async function importCommentsFile(filePath, bvid, tx) {
     })
   }
 
-  await runInBatches(toUpdate, 40, async (item) => {
-    const { rpid, ...fields } = item
-    await tx.comment.update({
-      where: { rpid },
-      data: fields,
+  // 已存在评论按批替换，避免逐条 UPDATE 产生大量 SQL 往返
+  for (const updateChunk of chunkArray(toUpdate, 500)) {
+    const chunkRpids = updateChunk.map((item) => item.rpid)
+    await tx.comment.deleteMany({
+      where: { rpid: { in: chunkRpids } },
     })
-  })
+    await tx.comment.createMany({
+      data: updateChunk,
+      skipDuplicates: true,
+    })
+  }
 }
 
 /**
@@ -487,22 +491,27 @@ async function importDanmakuFile(filePath, bvid, tx) {
   }
 
   const allIds = validRows.map((item) => item.id)
-  const existingIds = new Set()
+  const existingCidById = new Map()
   for (const idChunk of chunkArray(allIds, 1000)) {
     const found = await tx.danmaku.findMany({
       where: { id: { in: idChunk } },
-      select: { id: true },
+      select: { id: true, cid: true },
     })
     for (const row of found) {
-      existingIds.add(row.id)
+      existingCidById.set(row.id, row.cid)
     }
   }
 
   const toInsert = []
   const toUpdate = []
   for (const item of validRows) {
-    if (existingIds.has(item.id)) {
-      toUpdate.push(item)
+    if (existingCidById.has(item.id)) {
+      const mergedItem = { ...item }
+      const previousCid = existingCidById.get(item.id)
+      if (mergedItem.cid <= 0n && previousCid !== null && previousCid !== undefined) {
+        mergedItem.cid = previousCid
+      }
+      toUpdate.push(mergedItem)
     } else {
       toInsert.push(item)
     }
@@ -515,17 +524,17 @@ async function importDanmakuFile(filePath, bvid, tx) {
     })
   }
 
-  await runInBatches(toUpdate, 40, async (item) => {
-    const { id, cid, ...rest } = item
-    const updateData = { ...rest }
-    if (cid > 0n) {
-      updateData.cid = cid
-    }
-    await tx.danmaku.update({
-      where: { id },
-      data: updateData,
+  // 已存在弹幕按批替换，保留既有有效 cid，消除 N+1 逐条 UPDATE
+  for (const updateChunk of chunkArray(toUpdate, 500)) {
+    const chunkIds = updateChunk.map((item) => item.id)
+    await tx.danmaku.deleteMany({
+      where: { id: { in: chunkIds } },
     })
-  })
+    await tx.danmaku.createMany({
+      data: updateChunk,
+      skipDuplicates: true,
+    })
+  }
 }
 
 /**
@@ -609,16 +618,18 @@ async function importSubtitleFile(filePath, bvid, tx) {
     })
   }
 
-  await runInBatches(toUpdate, 40, async ({ id, item }) => {
-    await tx.subtitle.update({
-      where: { id },
-      data: {
-        language_name: item.language_name,
-        end_time: item.end_time,
-        content: item.content,
-      },
+  // 已存在字幕按批替换，消除 N+1 逐条 UPDATE
+  for (const updateChunk of chunkArray(toUpdate, 500)) {
+    const chunkIds = updateChunk.map((entry) => entry.id)
+    const chunkRows = updateChunk.map((entry) => entry.item)
+    await tx.subtitle.deleteMany({
+      where: { id: { in: chunkIds } },
     })
-  })
+    await tx.subtitle.createMany({
+      data: chunkRows,
+      skipDuplicates: true,
+    })
+  }
 }
 
 /**
@@ -675,124 +686,6 @@ export async function persistCrawlResultWithPrisma(
     return persisted
   } catch (error) {
     throw new HttpError(500, `视频 ${bvid} 数据入库失败：${error.message}`)
-  }
-}
-
-/**
- * 把 UP 主基础信息与视频列表写入 MySQL（全部通过 Prisma）。
- * @param {Record<string, any>} payload
- * @returns {Promise<{ ok: true, face_url: string }>}
- */
-export async function persistUpVideosWithPrisma(payload) {
-  const prisma = getPrisma()
-  const mid = toBigInt(payload.mid)
-  const upName = payload.up_name || ''
-  let faceUrl = payload.face_url || ''
-  const followerCount = toBigInt(payload.follower_count)
-  const rows = Array.isArray(payload.videos) ? payload.videos : []
-
-  try {
-    if (!faceUrl && mid > 0n) {
-      const existingUp = await prisma.upInfo.findUnique({
-        where: { mid },
-        select: { face_url: true },
-      })
-      if (existingUp && existingUp.face_url) {
-        faceUrl = existingUp.face_url
-      }
-    }
-
-    if (mid > 0n) {
-      await prisma.upInfo.upsert({
-        where: { mid },
-        create: {
-          mid,
-          up_name: upName,
-          face_url: faceUrl,
-          follower_count: followerCount,
-        },
-        update: {
-          up_name: upName,
-          face_url: faceUrl,
-          follower_count: followerCount,
-        },
-      })
-    }
-
-    const videoByBvid = new Map()
-    const extraUpByMid = new Map()
-    const allTagRows = []
-
-    for (const row of rows) {
-      const normalized = normalizeListRow(row)
-      if (!normalized) {
-        continue
-      }
-      videoByBvid.set(normalized.video.bvid, normalized.video)
-      if (normalized.up.mid > 0n && normalized.up.mid !== mid) {
-        extraUpByMid.set(normalized.up.mid, normalized.up)
-      }
-      for (const tag of normalized.tags) {
-        allTagRows.push({ bvid: normalized.video.bvid, tag })
-      }
-    }
-
-    const videosToPersist = Array.from(videoByBvid.values())
-    if (videosToPersist.length > 0) {
-      const allBvids = videosToPersist.map((item) => item.bvid)
-      const existingBvids = new Set()
-      for (const bvidChunk of chunkArray(allBvids, 1000)) {
-        const found = await prisma.video.findMany({
-          where: { bvid: { in: bvidChunk } },
-          select: { bvid: true },
-        })
-        for (const item of found) {
-          existingBvids.add(item.bvid)
-        }
-      }
-
-      const toInsertVideos = []
-      const toUpdateVideos = []
-      for (const video of videosToPersist) {
-        if (existingBvids.has(video.bvid)) {
-          toUpdateVideos.push(video)
-        } else {
-          toInsertVideos.push(video)
-        }
-      }
-
-      for (const insertChunk of chunkArray(toInsertVideos, 500)) {
-        await prisma.video.createMany({
-          data: insertChunk,
-          skipDuplicates: true,
-        })
-      }
-
-      await runInBatches(toUpdateVideos, 25, async (video) => {
-        const { bvid, ...fields } = video
-        await prisma.video.update({
-          where: { bvid },
-          data: fields,
-        })
-      })
-    }
-
-    if (extraUpByMid.size > 0) {
-      await runInBatches(Array.from(extraUpByMid.values()), 20, async (up) => {
-        await upsertUp(prisma, up)
-      })
-    }
-
-    for (const tagChunk of chunkArray(allTagRows, 500)) {
-      await prisma.videoTag.createMany({
-        data: tagChunk,
-        skipDuplicates: true,
-      })
-    }
-
-    return { ok: true, face_url: faceUrl }
-  } catch (error) {
-    throw new HttpError(500, `UP 主视频写入数据库失败：${error.message}`)
   }
 }
 
@@ -1130,30 +1023,6 @@ export async function analyzeVideoWithPrisma(bvid) {
       skipDuplicates: true,
     }),
   ])
-}
-
-/**
- * 组合采集入库与分析写库（全部通过 Prisma 完成落库）。
- * @param {string} bvid
- * @param {string[]} requestedParts
- * @param {boolean} includeInfo
- * @param {Record<string, any>} crawlResult
- * @returns {Promise<string[]>}
- */
-export async function persistAndAnalyzeWithPrisma(
-  bvid,
-  requestedParts,
-  includeInfo,
-  crawlResult,
-) {
-  const persisted = await persistCrawlResultWithPrisma(
-    bvid,
-    requestedParts,
-    includeInfo,
-    crawlResult,
-  )
-  await analyzeVideoWithPrisma(bvid)
-  return persisted
 }
 
 /**

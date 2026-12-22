@@ -7,7 +7,6 @@ import {
   loadCategoriesConfig,
   loadRecommendConfig,
 } from '../config.js'
-import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
 import { getOptionalUserId } from '../plugins/auth.js'
 import { classifyQueryInPython } from '../services/pythonBridge.js'
@@ -29,7 +28,48 @@ const DEFAULT_WEIGHTS = {
  * @param {import('fastify').FastifyInstance} app
  */
 export async function registerRecommendRoutes(app) {
-  app.post('/api/recommend', async (request) => {
+  app.post(
+    '/api/recommend',
+    {
+      schema: {
+        tags: ['推荐'],
+        summary: '获取学习视频推荐结果',
+        description: '根据查询关键词、分类、权重与筛选条件返回当前用户的综合推荐视频列表（数据按用户隔离）。',
+        security: [{ bearerAuth: [] }],
+        body: {
+          type: 'object',
+          additionalProperties: true,
+          properties: {
+            query: { type: 'string', description: '搜索关键词（1-200 字符）', example: 'Python 爬虫' },
+            category_id: { type: 'string', description: '可选，学习方向分类 ID', example: 'programming' },
+            limit: { type: 'integer', description: '每页数量（1-50）', example: 20 },
+            page: { type: 'integer', description: '页码（从 1 开始）', example: 1 },
+            weights: {
+              type: 'object',
+              description: '可选，评分权重配置',
+              additionalProperties: true,
+              properties: {
+                semantic_similarity: { type: 'number', example: 0.5 },
+                popularity: { type: 'number', example: 0.1 },
+                sentiment: { type: 'number', example: 0.2 },
+                comment_quality: { type: 'number', example: 0.2 },
+              },
+            },
+            filters: {
+              type: 'object',
+              description: '可选，时长与排序筛选',
+              additionalProperties: true,
+              properties: {
+                duration_min: { type: 'integer', description: '最小时长（秒）' },
+                duration_max: { type: 'integer', description: '最大时长（秒）' },
+                sort_by: { type: 'string', description: '排序方式：score | relevance | view | time', example: 'score' },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request) => {
     const payload = validateRecommendPayload(request.body, DEFAULT_WEIGHTS)
     const { categories } = loadCategoriesConfig()
     const filters = payload.filters
@@ -67,26 +107,13 @@ export async function registerRecommendRoutes(app) {
       candidates = classified.candidates
     }
 
-    await replaceSearchTableIfNeeded(keyword, categories)
-    const pageResult = await querySearchTable(payload, keyword)
-
-    // 已登录用户记录搜索历史
     const userId = await getOptionalUserId(request)
-    if (userId !== null) {
-      const prisma = getPrisma()
-      let categoryIdText = ''
-      if (category && category.id) {
-        categoryIdText = String(category.id)
-      }
-      await prisma.searchHistory.create({
-        data: {
-          user_id: BigInt(userId),
-          keyword,
-          category_id: categoryIdText,
-          created_at: new Date(),
-        },
-      })
+    if (userId === null) {
+      throw new HttpError(401, '请先登录后再使用推荐搜索')
     }
+
+    await replaceSearchTableIfNeeded(keyword, categories, userId)
+    const pageResult = await querySearchTable(payload, keyword, userId)
 
     return {
       category,

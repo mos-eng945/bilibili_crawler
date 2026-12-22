@@ -19,17 +19,3 @@ export async function updateProfile(token, payload) {
     body: payload,
   })
 }
-
-export async function getSearchHistory(token, options = {}) {
-  return requestApi('/api/user/search_history', {
-    token: requireToken(token),
-    signal: options.signal,
-  })
-}
-
-export async function clearSearchHistory(token) {
-  return submitMutation('/api/user/search_history', {
-    method: 'DELETE',
-    token: requireToken(token),
-  })
-}
