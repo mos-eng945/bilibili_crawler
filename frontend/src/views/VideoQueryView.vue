@@ -619,8 +619,29 @@ onActivated(() => {
 <style scoped>
 .video-query-actions {
   display: flex;
+  flex: 1 1 320px;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  min-width: 0;
+}
+
+.video-query-actions .data-search {
+  flex: 1 1 320px;
+  min-width: 280px;
+  max-width: 420px;
+}
+
+@media (max-width: 760px) {
+  .video-query-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .video-query-actions .data-search {
+    min-width: 0;
+    max-width: none;
+  }
 }
 </style>

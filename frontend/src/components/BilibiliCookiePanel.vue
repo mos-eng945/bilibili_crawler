@@ -64,6 +64,18 @@ function cancelListRequest() {
   }
 }
 
+function clearFormError() {
+  formError.value = ''
+}
+
+function handleRefresh() {
+  formError.value = ''
+  if (!isBusy.value) {
+    statusMessage.value = ''
+  }
+  loadCookies()
+}
+
 function resetForm() {
   editingId.value = null
   formName.value = ''
@@ -130,7 +142,7 @@ async function handleBrowserLogin() {
 
   formError.value = ''
   statusMessage.value =
-    '已启动本机浏览器，请在弹出的 Bilibili 窗口中扫码登录（每 10 秒检测一次，最长等待 5 分钟，成功后自动加密保存）…'
+    '已启动本机浏览器，请在弹出的 Bilibili 窗口中扫码登录（每 2 秒检测一次，请勿手动关闭窗口，最长等待 5 分钟，成功后自动加密保存）…'
   browserLoggingIn.value = true
 
   try {
@@ -290,7 +302,7 @@ onBeforeUnmount(cancelListRequest)
           class="cookie-secondary-btn"
           type="button"
           :disabled="loading || isBusy"
-          @click="loadCookies"
+          @click="handleRefresh"
         >
           刷新
         </button>
@@ -355,7 +367,17 @@ onBeforeUnmount(cancelListRequest)
       </div>
     </form>
 
-    <p v-if="formError" class="query-error" role="alert">{{ formError }}</p>
+    <div v-if="formError" class="query-error cookie-alert" role="alert">
+      <span>{{ formError }}</span>
+      <button
+        class="cookie-alert-close"
+        type="button"
+        aria-label="关闭错误提示"
+        @click="clearFormError"
+      >
+        关闭
+      </button>
+    </div>
     <p v-if="statusMessage" class="query-note" role="status">{{ statusMessage }}</p>
 
     <div class="cookie-list-section">
@@ -593,5 +615,22 @@ onBeforeUnmount(cancelListRequest)
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.cookie-alert {
+  justify-content: space-between;
+}
+
+.cookie-alert-close {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  background: #ffffff;
+  border: 1px solid var(--danger-border, #fecaca);
+  border-radius: 6px;
+  cursor: pointer;
 }
 </style>

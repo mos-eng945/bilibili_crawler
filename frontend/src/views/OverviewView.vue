@@ -221,6 +221,33 @@ function parseRouteMid(rawMid) {
   return trimmed
 }
 
+function syncToolbarWithRestoredFilters(category) {
+  const restored = appliedFilters.value
+  if (!restored || restored.type !== category) {
+    return
+  }
+
+  if (category === 'search') {
+    if (typeof restored.text === 'string' && restored.text) {
+      searchQuery.value = restored.text
+    }
+    if (typeof restored.categoryId === 'string') {
+      categoryId.value = restored.categoryId
+    }
+    if (typeof restored.sortBy === 'string' && restored.sortBy) {
+      sortBy.value = restored.sortBy
+    }
+    if (typeof restored.durationPreset === 'string' && restored.durationPreset) {
+      durationPreset.value = restored.durationPreset
+    }
+    return
+  }
+
+  if (category === 'up' && typeof restored.text === 'string' && restored.text) {
+    upMidQuery.value = restored.text
+  }
+}
+
 function syncRouteQuery() {
   if (route.path !== '/overview') {
     return
@@ -240,6 +267,7 @@ function syncRouteQuery() {
     overviewStore.selectCategory(nextCategory)
     const restored = restoreCategorySnapshot(nextCategory)
     if (restored) {
+      syncToolbarWithRestoredFilters(nextCategory)
       lastQuerySignature = buildQuerySignature()
     }
   }
@@ -303,6 +331,24 @@ onMounted(() => {
 
   if (selectedCategory.value === 'all') {
     handleSearch()
+    return
+  }
+
+  // 刷新页面后恢复上次成功查询的快照，保留结果直至下一轮查询。
+  const restored = restoreCategorySnapshot(selectedCategory.value)
+  if (restored) {
+    if (
+      selectedCategory.value === 'up'
+      && initialMid
+      && appliedFilters.value
+      && appliedFilters.value.text !== initialMid
+    ) {
+      clearCategorySnapshot('up')
+      resetVideoResult()
+      return
+    }
+    syncToolbarWithRestoredFilters(selectedCategory.value)
+    lastQuerySignature = buildQuerySignature()
   }
 })
 

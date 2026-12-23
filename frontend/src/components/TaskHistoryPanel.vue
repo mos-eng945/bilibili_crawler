@@ -1,7 +1,7 @@
 <script setup>
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { clearTasks, getTask, getTasks, retryTask } from '@/api'
+import { clearTasks, getTasks, retryTask } from '@/api'
 import { useAuthStore } from '@/stores'
 import BvidLink from '@/components/BvidLink.vue'
 
@@ -18,13 +18,7 @@ const notice = ref('')
 const statusFilter = ref('')
 const limitOption = ref(50)
 
-const selectedTaskId = ref(null)
-const detailLoading = ref(false)
-const detailError = ref('')
-const selectedTask = shallowRef(null)
-
 let activeController = null
-let detailController = null
 let pollTimer = null
 let isPanelActive = false
 let skipNextActivated = false
@@ -110,52 +104,6 @@ function cancelRequest() {
   }
 }
 
-function cancelDetailRequest() {
-  if (detailController) {
-    detailController.abort()
-    detailController = null
-  }
-}
-
-function closeDetail() {
-  cancelDetailRequest()
-  selectedTaskId.value = null
-  selectedTask.value = null
-  detailError.value = ''
-  detailLoading.value = false
-}
-
-async function selectTask(item) {
-  if (selectedTaskId.value === item.id && selectedTask.value) {
-    closeDetail()
-    return
-  }
-
-  cancelDetailRequest()
-  const controller = new AbortController()
-  detailController = controller
-  selectedTaskId.value = item.id
-  selectedTask.value = item
-  detailLoading.value = true
-  detailError.value = ''
-
-  try {
-    const latest = await getTask(item.id, token.value, { signal: controller.signal })
-    if (detailController === controller) {
-      selectedTask.value = latest
-    }
-  } catch (err) {
-    if (detailController === controller && !controller.signal.aborted) {
-      detailError.value = err.message || '加载任务详情失败'
-    }
-  } finally {
-    if (detailController === controller) {
-      detailController = null
-      detailLoading.value = false
-    }
-  }
-}
-
 function stopPolling() {
   if (pollTimer !== null) {
     clearTimeout(pollTimer)
@@ -219,12 +167,6 @@ async function loadTasks(options = {}) {
     if (Array.isArray(result.items)) {
       items.value = result.items
       total.value = Number(result.total || result.items.length)
-      if (selectedTaskId.value !== null) {
-        const matched = result.items.find((row) => row.id === selectedTaskId.value)
-        if (matched) {
-          selectedTask.value = matched
-        }
-      }
     } else {
       items.value = []
       total.value = 0
@@ -306,7 +248,6 @@ async function handleClearTasks() {
   try {
     const result = await clearTasks(token.value)
     const deletedCount = Number((result && result.deleted) || 0)
-    closeDetail()
     notice.value = `已清空 ${deletedCount} 条已结束任务记录`
     await loadTasks()
   } catch (err) {
@@ -339,7 +280,6 @@ onDeactivated(() => {
   isPanelActive = false
   stopPolling()
   cancelRequest()
-  cancelDetailRequest()
 })
 
 onBeforeUnmount(() => {
@@ -349,7 +289,6 @@ onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', handleVisibilityChange)
   }
   cancelRequest()
-  cancelDetailRequest()
 })
 </script>
 
@@ -359,7 +298,7 @@ onBeforeUnmount(() => {
       <div>
         <h2 id="task-panel-title">我的任务记录</h2>
         <p class="task-panel-desc">
-          仅展示当前登录账号发起的采集与分析任务状态及错误信息（当前返回 {{ total }} 条，点击任务行可查看完整信息）。
+          仅展示当前登录账号发起的采集与分析任务状态及错误信息（当前返回 {{ total }} 条）。
         </p>
       </div>
       <div class="task-panel-controls">
@@ -422,14 +361,8 @@ onBeforeUnmount(() => {
           </tr>
         </thead>
         <tbody>
-          <tr
-            v-for="item in items"
-            :key="item.id"
-            class="task-row"
-            :class="{ 'is-selected': selectedTaskId === item.id }"
-            @click="selectTask(item)"
-          >
-            <td @click.stop>
+          <tr v-for="item in items" :key="item.id" class="task-row">
+            <td>
               <BvidLink v-if="isVideoBvid(item.bvid)" :bvid="item.bvid" />
               <span v-else>{{ item.bvid || '—' }}</span>
             </td>
@@ -441,15 +374,12 @@ onBeforeUnmount(() => {
             </td>
             <td>{{ item.started_at }}</td>
             <td>{{ item.finished_at || '—' }}</td>
-            <td class="task-msg-cell">
+            <td class="task-msg-cell" :title="item.error_message || item.message || ''">
               <span v-if="item.error_message" class="task-error-text">{{ item.error_message }}</span>
               <span v-else>{{ item.message || '—' }}</span>
             </td>
-            <td @click.stop>
+            <td>
               <div class="task-row-links">
-                <button class="task-inline-btn" type="button" @click="selectTask(item)">
-                  详情
-                </button>
                 <button
                   class="task-inline-btn is-retry"
                   type="button"
@@ -492,58 +422,6 @@ onBeforeUnmount(() => {
         </tbody>
       </table>
     </div>
-
-    <section
-      v-if="selectedTask"
-      class="task-detail-card"
-      aria-labelledby="task-detail-title"
-    >
-      <header class="task-detail-header">
-        <h3 id="task-detail-title">任务详情 #{{ selectedTask.id }}</h3>
-        <button class="task-inline-btn" type="button" @click="closeDetail">
-          关闭
-        </button>
-      </header>
-      <p v-if="detailLoading" role="status">正在刷新最新状态…</p>
-      <p v-if="detailError" class="query-error" role="alert">{{ detailError }}</p>
-      <dl class="task-detail-grid">
-        <div>
-          <dt>目标 / BV 号</dt>
-          <dd>
-            <BvidLink v-if="isVideoBvid(selectedTask.bvid)" :bvid="selectedTask.bvid" />
-            <span v-else>{{ selectedTask.bvid || '—' }}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>任务类型</dt>
-          <dd>{{ getTaskTypeLabel(selectedTask.task_type) }}</dd>
-        </div>
-        <div>
-          <dt>状态</dt>
-          <dd>
-            <span class="task-status" :class="getStatusClass(selectedTask.status)">
-              {{ getStatusLabel(selectedTask.status) }}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>开始时间</dt>
-          <dd>{{ selectedTask.started_at }}</dd>
-        </div>
-        <div>
-          <dt>结束时间</dt>
-          <dd>{{ selectedTask.finished_at || '—' }}</dd>
-        </div>
-        <div class="is-wide">
-          <dt>执行说明</dt>
-          <dd>{{ selectedTask.message || '—' }}</dd>
-        </div>
-        <div v-if="selectedTask.error_message" class="is-wide">
-          <dt>错误信息</dt>
-          <dd class="task-error-text">{{ selectedTask.error_message }}</dd>
-        </div>
-      </dl>
-    </section>
   </section>
 </template>
 
@@ -652,16 +530,8 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.task-row {
-  cursor: pointer;
-}
-
 .task-row:hover {
   background: var(--overview-surface, #f8fafd);
-}
-
-.task-row.is-selected {
-  background: var(--accent-soft, #fff1f5);
 }
 
 .task-msg-cell {
@@ -741,47 +611,5 @@ onBeforeUnmount(() => {
 .task-status.is-cancelled {
   color: var(--overview-muted, #64748b);
   background: #f1f5f9;
-}
-
-.task-detail-card {
-  padding: 14px 16px;
-  background: var(--overview-surface, #f8fafd);
-  border: 1px solid var(--overview-border-strong, rgba(15, 23, 42, 0.14));
-  border-radius: 12px;
-}
-
-.task-detail-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.task-detail-header h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.task-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px 16px;
-  margin: 0;
-  font-size: 13px;
-}
-
-.task-detail-grid .is-wide {
-  grid-column: 1 / -1;
-}
-
-.task-detail-grid dt {
-  color: var(--overview-muted, #64748b);
-  font-size: 12px;
-  margin-bottom: 2px;
-}
-
-.task-detail-grid dd {
-  margin: 0;
-  word-break: break-word;
 }
 </style>

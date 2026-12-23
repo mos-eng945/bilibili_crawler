@@ -762,7 +762,7 @@ export async function loginBilibiliInBrowser(userId, timeoutSeconds = 300) {
 
   const result = await runPythonProcess({
     scriptPath: LOGIN_WORKER_SCRIPT,
-    args: ['--timeout', String(safeTimeout), '--poll-interval', '10'],
+    args: ['--timeout', String(safeTimeout), '--poll-interval', '2'],
     cwd: ROOT_DIR,
     actionLabel: 'Bilibili 浏览器登录',
     resultPrefix: CRAWLER_RESULT_PREFIX,

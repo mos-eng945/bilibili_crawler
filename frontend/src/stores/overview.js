@@ -3,6 +3,57 @@ import { defineStore } from 'pinia'
 import { getCategories } from '@/api'
 import { DEFAULT_RECOMMEND_WEIGHTS } from '@/config/recommendOptions'
 
+export const OVERVIEW_SNAPSHOTS_KEY = 'crawler-web-overview-snapshots'
+
+function readStoredSnapshots() {
+  const snapshots = new Map()
+  if (typeof sessionStorage === 'undefined') {
+    return snapshots
+  }
+
+  const raw = sessionStorage.getItem(OVERVIEW_SNAPSHOTS_KEY)
+  if (!raw) {
+    return snapshots
+  }
+
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (value && typeof value === 'object' && value.hasResult) {
+          snapshots.set(key, value)
+        }
+      }
+    }
+  } catch {
+    sessionStorage.removeItem(OVERVIEW_SNAPSHOTS_KEY)
+  }
+
+  return snapshots
+}
+
+function writeStoredSnapshots(snapshots) {
+  if (typeof sessionStorage === 'undefined') {
+    return
+  }
+
+  if (snapshots.size === 0) {
+    sessionStorage.removeItem(OVERVIEW_SNAPSHOTS_KEY)
+    return
+  }
+
+  const payload = {}
+  for (const [key, value] of snapshots.entries()) {
+    payload[key] = value
+  }
+
+  try {
+    sessionStorage.setItem(OVERVIEW_SNAPSHOTS_KEY, JSON.stringify(payload))
+  } catch {
+    // 浏览器存储空间不足时退回仅内存缓存，不影响当前会话使用。
+  }
+}
+
 export const useOverviewStore = defineStore('overview', () => {
   // 数据概览筛选状态，切换页面后保留当前选择。
   const selectedCategory = ref('all')
@@ -25,7 +76,38 @@ export const useOverviewStore = defineStore('overview', () => {
   const categoriesLoading = ref(false)
   const categoryError = ref('')
 
+  // 各标签上次成功查询的快照，保留至下一次查询覆盖或退出登录。
+  const categorySnapshots = readStoredSnapshots()
+
   let categoryRequest = null
+
+  function getCategorySnapshot(category) {
+    if (!category) {
+      return null
+    }
+    return categorySnapshots.get(category) || null
+  }
+
+  function setCategorySnapshot(category, snapshot) {
+    if (!category || !snapshot) {
+      return
+    }
+    categorySnapshots.set(category, snapshot)
+    writeStoredSnapshots(categorySnapshots)
+  }
+
+  function removeCategorySnapshot(category) {
+    if (!category) {
+      return
+    }
+    categorySnapshots.delete(category)
+    writeStoredSnapshots(categorySnapshots)
+  }
+
+  function clearAllSnapshots() {
+    categorySnapshots.clear()
+    writeStoredSnapshots(categorySnapshots)
+  }
 
   function cancelCategoryRequest() {
     if (categoryRequest) {
@@ -107,5 +189,9 @@ export const useOverviewStore = defineStore('overview', () => {
     resetFilters,
     loadCategories,
     cancelCategoryRequest,
+    getCategorySnapshot,
+    setCategorySnapshot,
+    removeCategorySnapshot,
+    clearAllSnapshots,
   }
 })

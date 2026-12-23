@@ -513,51 +513,49 @@ function formatValue(value) {
             <th v-for="column in columns" :key="column.key" scope="col">{{ column.label }}</th>
           </tr>
         </thead>
-        <tbody>
-          <tr v-if="error">
-            <td class="empty-state" :colspan="columnCount">
-              <p class="query-error" role="alert">{{ error }}</p>
+        <tbody v-if="!error && !(loading && rows.length === 0) && filteredRows.length > 0">
+          <tr v-if="visibleRange.topHeight > 0" class="virtual-spacer" aria-hidden="true">
+            <td :colspan="columnCount" :style="{ height: visibleRange.topHeight + 'px' }"></td>
+          </tr>
+          <tr v-for="item in visibleRows" :key="item.index">
+            <td v-if="showRowNumbers" class="row-number">{{ item.index + 1 }}</td>
+            <td v-for="column in columns" :key="column.key" class="data-cell">
+              <slot :name="'cell-' + column.key" :row="item.row" :value="item.row[column.key]">
+                {{ formatValue(item.row[column.key]) }}
+              </slot>
             </td>
           </tr>
-          <tr v-else-if="loading && rows.length === 0">
-            <td class="empty-state is-loading-cell" :colspan="columnCount">
-              <div class="loading-indicator" role="status" aria-live="polite">
-                <LoaderCircle class="loading-spinner" :size="24" aria-hidden="true" />
-                <span>正在加载数据…</span>
+          <tr v-if="visibleRange.bottomHeight > 0" class="virtual-spacer" aria-hidden="true">
+            <td :colspan="columnCount" :style="{ height: visibleRange.bottomHeight + 'px' }"></td>
+          </tr>
+          <tr v-if="loadingMore" class="loading-more-row">
+            <td :colspan="columnCount" class="loading-more-cell">
+              <div class="loading-more-indicator" role="status" aria-live="polite">
+                <LoaderCircle class="loading-spinner" :size="16" aria-hidden="true" />
+                <span>{{ loadingMoreText }}</span>
               </div>
             </td>
           </tr>
-          <tr v-else-if="filteredRows.length === 0">
-            <td class="empty-state" :colspan="columnCount">
-              <p role="status">{{ statusText }}</p>
-            </td>
-          </tr>
-          <template v-else>
-            <tr v-if="visibleRange.topHeight > 0" class="virtual-spacer" aria-hidden="true">
-              <td :colspan="columnCount" :style="{ height: visibleRange.topHeight + 'px' }"></td>
-            </tr>
-            <tr v-for="item in visibleRows" :key="item.index">
-              <td v-if="showRowNumbers" class="row-number">{{ item.index + 1 }}</td>
-              <td v-for="column in columns" :key="column.key" class="data-cell">
-                <slot :name="'cell-' + column.key" :row="item.row" :value="item.row[column.key]">
-                  {{ formatValue(item.row[column.key]) }}
-                </slot>
-              </td>
-            </tr>
-            <tr v-if="visibleRange.bottomHeight > 0" class="virtual-spacer" aria-hidden="true">
-              <td :colspan="columnCount" :style="{ height: visibleRange.bottomHeight + 'px' }"></td>
-            </tr>
-            <tr v-if="loadingMore" class="loading-more-row">
-              <td :colspan="columnCount" class="loading-more-cell">
-                <div class="loading-more-indicator" role="status" aria-live="polite">
-                  <LoaderCircle class="loading-spinner" :size="16" aria-hidden="true" />
-                  <span>{{ loadingMoreText }}</span>
-                </div>
-              </td>
-            </tr>
-          </template>
         </tbody>
       </table>
+
+      <!-- 加载中 / 错误 / 空状态固定在滚动容器可视区居中，避免宽表横向偏移。 -->
+      <div
+        v-if="error || (loading && rows.length === 0) || filteredRows.length === 0"
+        class="table-state-panel"
+      >
+        <p v-if="error" class="query-error" role="alert">{{ error }}</p>
+        <div
+          v-else-if="loading && rows.length === 0"
+          class="loading-indicator"
+          role="status"
+          aria-live="polite"
+        >
+          <LoaderCircle class="loading-spinner" :size="24" aria-hidden="true" />
+          <span>正在加载数据…</span>
+        </div>
+        <p v-else role="status">{{ statusText }}</p>
+      </div>
     </div>
 
     <div
@@ -835,11 +833,21 @@ tbody tr:hover td.row-number {
   background: #fff8fb;
 }
 
-.empty-state {
-  height: 200px;
+.table-state-panel {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  padding: 24px 16px;
   color: var(--overview-faint, var(--text-faint));
   text-align: center;
-  vertical-align: middle;
+}
+
+.table-state-panel p {
+  margin: 0;
+  font-size: 13px;
 }
 
 .data-cell {
@@ -849,11 +857,6 @@ tbody tr:hover td.row-number {
   white-space: pre-wrap;
   vertical-align: top;
   font-variant-numeric: tabular-nums;
-}
-
-.empty-state p {
-  margin: 0;
-  font-size: 13px;
 }
 
 .virtual-spacer td {

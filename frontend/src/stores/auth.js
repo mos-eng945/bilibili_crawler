@@ -104,7 +104,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  // 退出时同时清理两种存储中的凭证和用户信息。
+  // 退出时同时清理两种存储中的凭证、用户信息以及页面查询快照。
   function signOut() {
     token.value = ''
     currentUser.value = null
@@ -112,6 +112,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(USER_KEY)
     sessionStorage.removeItem(TOKEN_KEY)
     sessionStorage.removeItem(USER_KEY)
+    sessionStorage.removeItem('crawler-web-overview-snapshots')
   }
 
   return {

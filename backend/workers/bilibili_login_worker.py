@@ -14,8 +14,37 @@ BILIBILI_DIR = Path(
     os.environ.get("BILIBILI_CRAWLER_DIR") or ROOT_DIR / "crawler"
 )
 RESULT_PREFIX = "CRAWLER_RESULT="
-INITIAL_DELAY_SECONDS = 10.0
-POLL_INTERVAL_SECONDS = 10.0
+INITIAL_DELAY_SECONDS = 2.0
+POLL_INTERVAL_SECONDS = 2.0
+BROWSER_CLOSED_KEYWORDS = (
+    "target page, context or browser has been closed",
+    "browser has been closed",
+    "target closed",
+)
+
+
+def is_browser_closed(browser, context):
+    """检查浏览器连接或页面是否已经关闭。"""
+    try:
+        if not browser.is_connected():
+            return True
+        if len(context.pages) == 0:
+            return True
+    except Exception:
+        return True
+    return False
+
+
+def is_browser_closed_error(exc, browser, context):
+    """区分浏览器主动关闭与 Playwright 其他运行时异常。"""
+    if is_browser_closed(browser, context):
+        return True
+
+    message = str(exc).lower()
+    for keyword in BROWSER_CLOSED_KEYWORDS:
+        if keyword in message:
+            return True
+    return False
 
 
 def emit_result(result):
@@ -74,7 +103,7 @@ def main():
     """启动本机浏览器，自动轮询登录状态并在成功后保存状态文件与返回 Cookie。"""
     args = build_parser().parse_args()
     timeout_seconds = max(30, min(600, int(args.timeout)))
-    poll_interval = max(5.0, min(60.0, float(args.poll_interval)))
+    poll_interval = max(1.0, min(60.0, float(args.poll_interval)))
 
     if str(BILIBILI_DIR) not in sys.path:
         sys.path.insert(0, str(BILIBILI_DIR))
@@ -103,7 +132,7 @@ def main():
             time.sleep(INITIAL_DELAY_SECONDS)
 
             while time.monotonic() < deadline:
-                if not browser.is_connected() or len(context.pages) == 0:
+                if is_browser_closed(browser, context):
                     emit_result(
                         {
                             "ok": False,
@@ -114,16 +143,29 @@ def main():
                     return 4
 
                 try:
-                    state = context.storage_state()
-                except Exception:
+                    # 仅读取 Cookie，不调用 storage_state()，避免读取 localStorage 引起页面闪烁干扰扫码。
+                    cookies = context.cookies()
+                except Exception as exc:
+                    if is_browser_closed_error(exc, browser, context):
+                        emit_result(
+                            {
+                                "ok": False,
+                                "error_code": "browser_closed",
+                                "error": "浏览器已关闭，登录已取消",
+                            }
+                        )
+                        return 4
+
                     emit_result(
                         {
                             "ok": False,
-                            "error_code": "browser_closed",
-                            "error": "浏览器已关闭，登录已取消",
+                            "error_code": "browser_login_failed",
+                            "error": f"读取浏览器 Cookie 失败：{type(exc).__name__}: {exc}",
                         }
                     )
-                    return 4
+                    return 1
+
+                state = {"cookies": cookies}
 
                 if has_cookie(state):
                     cookie_header = get_cookie_header(state)

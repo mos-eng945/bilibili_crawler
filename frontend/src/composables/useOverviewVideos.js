@@ -4,7 +4,7 @@ import {
   normalizeRecommendWeights,
   resolveDurationRange,
 } from '@/config/recommendOptions'
-import { useAuthStore } from '@/stores'
+import { useAuthStore, useOverviewStore } from '@/stores'
 
 const PAGE_SIZE = 20
 
@@ -209,6 +209,7 @@ async function fetchVideosByFilters(filters, signal, authToken) {
 
 export function useOverviewVideos() {
   const authStore = useAuthStore()
+  const overviewStore = useOverviewStore()
 
   // 视频列表结果与分页状态，大数组使用 shallowRef 避免逐字段深度代理。
   const rows = shallowRef([])
@@ -226,7 +227,6 @@ export function useOverviewVideos() {
   const loadingMore = ref(false)
   const error = ref('')
 
-  const categorySnapshots = new Map()
   let videoRequest = null
 
   function cancelVideoRequest() {
@@ -236,11 +236,27 @@ export function useOverviewVideos() {
     }
   }
 
+  function buildSerializableFilters(filters) {
+    if (!filters) {
+      return null
+    }
+    return {
+      type: filters.type,
+      text: filters.text,
+      categoryId: filters.categoryId,
+      sortBy: filters.sortBy,
+      durationPreset: filters.durationPreset || 'all',
+      weights: filters.weights || null,
+      force: Boolean(filters.force),
+      page: filters.page || 1,
+    }
+  }
+
   function saveCategorySnapshot(category) {
     if (!category || !hasResult.value) {
       return
     }
-    categorySnapshots.set(category, {
+    overviewStore.setCategorySnapshot(category, {
       rows: rows.value,
       hasResult: hasResult.value,
       totalCount: totalCount.value,
@@ -251,7 +267,7 @@ export function useOverviewVideos() {
       recommendedCategory: recommendedCategory.value,
       recommendedCandidates: recommendedCandidates.value,
       page: page.value,
-      appliedFilters: appliedFilters.value,
+      appliedFilters: buildSerializableFilters(appliedFilters.value),
     })
   }
 
@@ -261,7 +277,7 @@ export function useOverviewVideos() {
     loadingMore.value = false
     error.value = ''
 
-    const snapshot = categorySnapshots.get(category)
+    const snapshot = overviewStore.getCategorySnapshot(category)
     if (!snapshot) {
       return false
     }
@@ -282,7 +298,7 @@ export function useOverviewVideos() {
 
   function clearCategorySnapshot(category) {
     if (category) {
-      categorySnapshots.delete(category)
+      overviewStore.removeCategorySnapshot(category)
     }
   }
 
@@ -391,8 +407,6 @@ export function useOverviewVideos() {
       return
     }
 
-    resetVideoResult()
-
     let copiedWeights = null
     if (filters.weights) {
       copiedWeights = { ...filters.weights }
@@ -410,13 +424,18 @@ export function useOverviewVideos() {
       page: 1,
     }
 
+    // 校验不通过时仅提示错误，保留上次查询结果直到下一轮有效查询。
     if (submittedFilters.type !== 'all' && !submittedFilters.text) {
       error.value = emptyTextMessage
       return
     }
 
+    cancelVideoRequest()
+    loadingMore.value = false
+
     const succeeded = await executeVideoQuery(submittedFilters)
     if (succeeded) {
+      page.value = 1
       appliedFilters.value = submittedFilters
       saveCategorySnapshot(submittedFilters.type)
     }
