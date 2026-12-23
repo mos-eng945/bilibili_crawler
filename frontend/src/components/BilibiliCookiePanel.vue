@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
-  browserLoginBilibiliCookie,
   deleteBilibiliCookie,
+  generateBilibiliQrLogin,
   getBilibiliCookies,
+  pollBilibiliQrLogin,
   updateBilibiliCookie,
 } from '@/api'
 import { useAuthStore } from '@/stores'
@@ -22,22 +23,31 @@ const formRemark = ref('')
 const formIsActive = ref(true)
 
 const submitting = ref(false)
-const browserLoggingIn = ref(false)
+const qrLoading = ref(false)
+const qrCodeKey = ref('')
+const qrImageUrl = ref('')
+const qrStatusText = ref('')
 const busyRowId = ref(null)
 const formError = ref('')
 const statusMessage = ref('')
 
 let listController = null
+let qrPollTimer = null
+let qrPollInFlight = false
 
 const isEditing = computed(() => {
   return editingId.value !== null
+})
+
+const isQrActive = computed(() => {
+  return qrCodeKey.value !== '' && qrImageUrl.value !== ''
 })
 
 const formHeading = computed(() => {
   if (isEditing.value) {
     return '编辑账号备注与状态'
   }
-  return '通过本机浏览器扫码登录获取 Cookie'
+  return '通过 B 站二维码扫码登录获取 Cookie'
 })
 
 const submitButtonText = computed(() => {
@@ -47,14 +57,17 @@ const submitButtonText = computed(() => {
     }
     return '保存修改'
   }
-  if (browserLoggingIn.value) {
-    return '等待扫码登录…'
+  if (qrLoading.value) {
+    return '生成二维码中…'
   }
-  return '打开浏览器扫码登录'
+  if (isQrActive.value) {
+    return '刷新二维码'
+  }
+  return '获取扫码登录二维码'
 })
 
 const isBusy = computed(() => {
-  return submitting.value || browserLoggingIn.value
+  return submitting.value || qrLoading.value
 })
 
 function cancelListRequest() {
@@ -135,20 +148,29 @@ async function loadCookies() {
   }
 }
 
-async function handleBrowserLogin() {
-  if (isBusy.value) {
+function stopQrPolling(clearQr = false) {
+  if (qrPollTimer !== null) {
+    window.clearInterval(qrPollTimer)
+    qrPollTimer = null
+  }
+  qrPollInFlight = false
+  if (clearQr) {
+    qrCodeKey.value = ''
+    qrImageUrl.value = ''
+    qrStatusText.value = ''
+  }
+}
+
+async function pollQrStatusOnce() {
+  if (!qrCodeKey.value || qrPollInFlight) {
     return
   }
 
-  formError.value = ''
-  statusMessage.value =
-    '已启动本机浏览器，请在弹出的 Bilibili 窗口中扫码登录（每 2 秒检测一次，请勿手动关闭窗口，最长等待 5 分钟，成功后自动加密保存）…'
-  browserLoggingIn.value = true
-
+  qrPollInFlight = true
   try {
     const payload = {
+      qrcode_key: qrCodeKey.value,
       is_active: formIsActive.value,
-      timeout_seconds: 300,
     }
     const customName = formName.value.trim()
     const customRemark = formRemark.value.trim()
@@ -159,26 +181,85 @@ async function handleBrowserLogin() {
       payload.remark = customRemark
     }
 
-    const result = await browserLoginBilibiliCookie(token.value, payload)
-    let savedName = ''
-    if (result && result.cookie && result.cookie.name) {
-      savedName = result.cookie.name
+    const result = await pollBilibiliQrLogin(token.value, payload)
+    if (!result) {
+      return
     }
 
-    if (result && result.action === 'updated') {
-      statusMessage.value = `已通过浏览器登录更新「${savedName}」的加密 Cookie`
-    } else {
-      statusMessage.value = `已通过浏览器登录保存「${savedName}」的加密 Cookie`
+    if (result.status === 'waiting') {
+      qrStatusText.value = result.message || '请使用手机 B 站 App 扫描二维码'
+      return
     }
 
-    resetForm()
-    await loadCookies()
+    if (result.status === 'scanned') {
+      qrStatusText.value = result.message || '已扫码，请在手机端点击确认登录'
+      return
+    }
+
+    if (result.status === 'expired') {
+      stopQrPolling(false)
+      qrStatusText.value = result.message || '二维码已过期，请点击「刷新二维码」重新获取'
+      return
+    }
+
+    if (result.status === 'confirmed') {
+      stopQrPolling(true)
+      let savedName = ''
+      if (result.cookie && result.cookie.name) {
+        savedName = result.cookie.name
+      }
+
+      if (result.action === 'updated') {
+        statusMessage.value = `已通过扫码登录更新「${savedName}」的加密 Cookie`
+      } else {
+        statusMessage.value = `已通过扫码登录保存「${savedName}」的加密 Cookie`
+      }
+
+      resetForm()
+      await loadCookies()
+    }
   } catch (err) {
-    statusMessage.value = ''
-    formError.value = err.message || '浏览器登录失败，请重试'
+    stopQrPolling(false)
+    formError.value = err.message || '检测扫码状态失败，请重试'
   } finally {
-    browserLoggingIn.value = false
+    qrPollInFlight = false
   }
+}
+
+async function handleStartQrLogin() {
+  if (isBusy.value) {
+    return
+  }
+
+  stopQrPolling(true)
+  formError.value = ''
+  statusMessage.value = ''
+  qrLoading.value = true
+
+  try {
+    const result = await generateBilibiliQrLogin(token.value)
+    if (!result || !result.qrcode_key || !result.qr_image) {
+      throw new Error('后端未返回有效的登录二维码')
+    }
+
+    qrCodeKey.value = result.qrcode_key
+    qrImageUrl.value = result.qr_image
+    qrStatusText.value = '请使用手机 B 站 App 扫描下方二维码，扫码后在手机端确认登录'
+
+    // 每 2 秒轮询一次扫码结果，避免高频请求触发 B 站风控。
+    qrPollTimer = window.setInterval(() => {
+      pollQrStatusOnce()
+    }, 2000)
+  } catch (err) {
+    stopQrPolling(true)
+    formError.value = err.message || '获取登录二维码失败，请重试'
+  } finally {
+    qrLoading.value = false
+  }
+}
+
+function handleCancelQrLogin() {
+  stopQrPolling(true)
 }
 
 async function handleSaveEdit() {
@@ -219,7 +300,7 @@ async function handleSubmit() {
     await handleSaveEdit()
     return
   }
-  await handleBrowserLogin()
+  await handleStartQrLogin()
 }
 
 function startEdit(item) {
@@ -285,7 +366,10 @@ async function removeCookie(item) {
 }
 
 onMounted(loadCookies)
-onBeforeUnmount(cancelListRequest)
+onBeforeUnmount(() => {
+  cancelListRequest()
+  stopQrPolling(false)
+})
 </script>
 
 <template>
@@ -294,7 +378,7 @@ onBeforeUnmount(cancelListRequest)
       <div>
         <h2 id="cookie-panel-title">Bilibili Cookie 管理</h2>
         <p class="cookie-panel-desc">
-          Cookie 仅通过本机浏览器扫码登录获取，服务端采用 AES-256-GCM 加密存储，前端不展示任何凭证原文。
+          Cookie 通过 B 站官方二维码扫码登录获取，服务端采用 AES-256-GCM 加密存储，前端不展示任何凭证原文。
         </p>
       </div>
       <div class="cookie-panel-links">
@@ -365,6 +449,22 @@ onBeforeUnmount(cancelListRequest)
           </button>
         </div>
       </div>
+      <div v-if="isQrActive && !isEditing" class="cookie-qr-box" aria-live="polite">
+        <figure class="cookie-qr-figure">
+          <img :src="qrImageUrl" alt="B 站扫码登录二维码" class="cookie-qr-image" width="200" height="200" />
+          <figcaption class="cookie-qr-status">{{ qrStatusText }}</figcaption>
+        </figure>
+        <div class="cookie-qr-actions">
+          <button
+            class="cookie-secondary-btn"
+            type="button"
+            :disabled="isBusy"
+            @click="handleCancelQrLogin"
+          >
+            取消扫码
+          </button>
+        </div>
+      </div>
     </form>
 
     <div v-if="formError" class="query-error cookie-alert" role="alert">
@@ -384,7 +484,7 @@ onBeforeUnmount(cancelListRequest)
       <p v-if="loading" role="status">正在加载 Cookie 列表…</p>
       <p v-else-if="loadError" class="query-error" role="alert">{{ loadError }}</p>
       <p v-else-if="items.length === 0" class="cookie-empty">
-        暂未保存 Bilibili Cookie，请点击上方「打开浏览器扫码登录」获取。
+        暂未保存 Bilibili Cookie，请点击上方「获取扫码登录二维码」完成绑定。
       </p>
 
       <div v-else class="cookie-table-wrap">
@@ -632,5 +732,46 @@ onBeforeUnmount(cancelListRequest)
   border: 1px solid var(--danger-border, #fecaca);
   border-radius: 6px;
   cursor: pointer;
+}
+
+.cookie-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 16px;
+  background: #f8fafc;
+  border: 1px dashed var(--overview-border-strong, rgba(15, 23, 42, 0.16));
+  border-radius: 10px;
+}
+
+.cookie-qr-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.cookie-qr-image {
+  display: block;
+  width: 200px;
+  height: 200px;
+  background: #ffffff;
+  border: 1px solid var(--overview-border, rgba(15, 23, 42, 0.1));
+  border-radius: 8px;
+}
+
+.cookie-qr-status {
+  margin: 0;
+  color: var(--overview-text, #0f172a);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cookie-qr-actions {
+  display: flex;
+  justify-content: center;
 }
 </style>

@@ -58,3 +58,19 @@ export async function browserLoginBilibiliCookie(token, payload = {}) {
     body: payload,
   })
 }
+
+export async function generateBilibiliQrLogin(token) {
+  return submitMutation('/api/bilibili/cookies/qr/generate', {
+    method: 'POST',
+    token: requireToken(token),
+    body: {},
+  })
+}
+
+export async function pollBilibiliQrLogin(token, payload) {
+  return submitMutation('/api/bilibili/cookies/qr/poll', {
+    method: 'POST',
+    token: requireToken(token),
+    body: payload,
+  })
+}

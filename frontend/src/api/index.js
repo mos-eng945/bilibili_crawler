@@ -16,6 +16,8 @@ export {
   updateBilibiliCookie,
   deleteBilibiliCookie,
   browserLoginBilibiliCookie,
+  generateBilibiliQrLogin,
+  pollBilibiliQrLogin,
 } from './cookie'
 
 export {
