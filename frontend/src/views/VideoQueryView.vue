@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onActivated, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Search, Square } from '@lucide/vue'
 import BvidLink from '@/components/BvidLink.vue'
+import CommentImageCell from '@/components/CommentImageCell.vue'
 import DataTable from '@/components/DataTable.vue'
 import UpMidLink from '@/components/UpMidLink.vue'
 import VideoCoverThumbnail from '@/components/VideoCoverThumbnail.vue'
@@ -19,6 +20,9 @@ const subtitleLanguageFilter = ref('')
 const subtitleCidFilter = ref('')
 const danmakuCidFilter = ref('')
 const danmakuSortBy = ref('time')
+const tableKeyword = ref('')
+const switchingType = ref(false)
+let switchTypeFrameId = null
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -71,7 +75,10 @@ const isBackgroundCrawlingForActive = computed(() => {
 })
 
 const isTableLoading = computed(() => {
-  if (loading.value && rows.value.length === 0) {
+  if (switchingType.value) {
+    return true
+  }
+  if (loading.value && !loadingMore.value) {
     return true
   }
   if (!isVideoInfo.value && isBackgroundCrawlingForActive.value && rows.value.length === 0) {
@@ -83,6 +90,9 @@ const isTableLoading = computed(() => {
 const isVideoInfo = computed(() => selectedType.value === 'info')
 const isSubtitles = computed(() => selectedType.value === 'subtitles')
 const isDanmaku = computed(() => selectedType.value === 'danmaku')
+const isRemoteSearchable = computed(() => {
+  return selectedType.value === 'comments' || selectedType.value === 'danmaku'
+})
 
 const typeLabel = computed(() => {
   for (const item of VIDEO_TYPES) {
@@ -295,14 +305,60 @@ function resetDanmakuFilters() {
   danmakuSortBy.value = 'time'
 }
 
+function resetTableKeyword() {
+  tableKeyword.value = ''
+}
+
 function buildQueryOptions(type) {
+  const keyword = tableKeyword.value.trim() || undefined
+  if (type === 'comments') {
+    return { keyword }
+  }
   if (type === 'danmaku') {
     return {
       cid: danmakuCidFilter.value || undefined,
       sortBy: danmakuSortBy.value,
+      keyword,
     }
   }
   return {}
+}
+
+function cancelPendingTypeSwitch() {
+  if (switchTypeFrameId !== null) {
+    window.cancelAnimationFrame(switchTypeFrameId)
+    switchTypeFrameId = null
+  }
+  switchingType.value = false
+}
+
+// 切换标签时先绘制一帧加载转圈，再执行数据清空与请求，缓解大表切换时的卡顿感。
+function selectVideoType(nextTypeId) {
+  if (nextTypeId === selectedType.value) {
+    return
+  }
+  cancelPendingTypeSwitch()
+  switchingType.value = true
+  switchTypeFrameId = window.requestAnimationFrame(() => {
+    switchTypeFrameId = null
+    selectedType.value = nextTypeId
+    switchingType.value = false
+  })
+}
+
+function handleRemoteSearch(nextKeyword) {
+  tableKeyword.value = nextKeyword
+  if (!activeBvid.value || !isRemoteSearchable.value) {
+    return
+  }
+  queryVideo(
+    activeBvid.value,
+    selectedType.value,
+    {
+      ...buildQueryOptions(selectedType.value),
+      preserveRecords: true,
+    },
+  )
 }
 
 function getCurrentUsername() {
@@ -331,6 +387,7 @@ function searchVideo() {
   if (trimmedBvid) {
     if (trimmedBvid !== activeBvid.value) {
       resetDanmakuFilters()
+      resetTableKeyword()
     }
     activeBvid.value = trimmedBvid
     if (route.query.bvid !== trimmedBvid) {
@@ -358,7 +415,10 @@ function reloadDanmaku() {
     return queryVideo(
       activeBvid.value,
       'danmaku',
-      buildQueryOptions('danmaku'),
+      {
+        ...buildQueryOptions('danmaku'),
+        preserveRecords: true,
+      },
     )
   }
   return Promise.resolve()
@@ -375,6 +435,7 @@ function resetToVideoInfoTab() {
 watch(selectedType, () => {
   resetSubtitleFilters()
   resetDanmakuFilters()
+  resetTableKeyword()
   if (skipNextTypeWatch) {
     skipNextTypeWatch = false
     return
@@ -426,6 +487,7 @@ watch(() => route.query.bvid, (bvid) => {
   reset()
   resetSubtitleFilters()
   resetDanmakuFilters()
+  resetTableKeyword()
   activeBvid.value = ''
   if (trimmedBvid) {
     searchQuery.value = trimmedBvid
@@ -453,10 +515,14 @@ onActivated(() => {
     reset()
     resetSubtitleFilters()
     resetDanmakuFilters()
+    resetTableKeyword()
     searchQuery.value = trimmedBvid
     activeBvid.value = trimmedBvid
     queryVideo(trimmedBvid, 'info', { crawlIfEmpty: true })
   }
+})
+onBeforeUnmount(() => {
+  cancelPendingTypeSwitch()
 })
 </script>
 
@@ -478,7 +544,7 @@ onActivated(() => {
           type="button"
           :class="{ 'is-active': selectedType === type.id }"
           :aria-pressed="selectedType === type.id"
-          @click="selectedType = type.id"
+          @click="selectVideoType(type.id)"
         >
           {{ type.label }}
         </button>
@@ -585,14 +651,20 @@ onActivated(() => {
       :empty-text="emptyText"
       :show-row-numbers="!isVideoInfo"
       :searchable="!isVideoInfo"
+      :remote-search="isRemoteSearchable"
+      :search-keyword="tableKeyword"
       :fixed-layout="isVideoInfo"
       @reach-bottom="handleReachBottom"
+      @search="handleRemoteSearch"
     >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />
       </template>
       <template #cell-mid="{ value }">
         <UpMidLink :mid="value" />
+      </template>
+      <template #cell-image_urls="{ row, value }">
+        <CommentImageCell :urls="value" :author="row.user_name" />
       </template>
       <template #cell-value="{ row, value }">
         <BvidLink v-if="row.key === 'bvid'" :bvid="value" />

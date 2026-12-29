@@ -141,34 +141,103 @@ export async function getVideoDetailData(bvid) {
   return video
 }
 
+const MAX_KEYWORD_TOKENS = 8
+
+/**
+ * 将关键词字符串按空白拆分为去重后的查询词数组。
+ * @param {unknown} rawKeyword
+ * @returns {string[]}
+ */
+export function parseKeywordTokens(rawKeyword) {
+  if (typeof rawKeyword !== 'string') {
+    return []
+  }
+
+  const trimmed = rawKeyword.trim()
+  if (!trimmed) {
+    return []
+  }
+
+  const seen = new Set()
+  const tokens = []
+  for (const part of trimmed.split(/\s+/)) {
+    if (!part || seen.has(part)) {
+      continue
+    }
+    seen.add(part)
+    tokens.push(part)
+    if (tokens.length >= MAX_KEYWORD_TOKENS) {
+      break
+    }
+  }
+  return tokens
+}
+
 /**
  * 按 rpid 游标分页读取视频评论；limit 为 null 时返回全部评论。
+ * 传入 keyword 时，先在数据库层过滤，再按 rpid 升序分页。
  * @param {string} bvid
  * @param {number} cursor
  * @param {number | null} limit
+ * @param {string} [keyword]
  */
-export async function getCommentsData(bvid, cursor = 0, limit = 20) {
+export async function getCommentsData(bvid, cursor = 0, limit = 20, keyword = '') {
   const prisma = getPrisma()
+  const tokens = parseKeywordTokens(keyword)
+
+  const where = {
+    bvid,
+    rpid: { gt: BigInt(cursor) },
+  }
+
+  if (tokens.length > 0) {
+    const andConditions = []
+    for (const token of tokens) {
+      const orConditions = [
+        { message: { contains: token } },
+        { user_name: { contains: token } },
+        { ip_location: { contains: token } },
+        { image_urls: { contains: token } },
+        { ctime_text: { contains: token } },
+        { sex: { contains: token } },
+      ]
+      if (/^\d+$/.test(token)) {
+        const numericId = BigInt(token)
+        orConditions.push({ rpid: numericId })
+        orConditions.push({ mid: numericId })
+      }
+      andConditions.push({ OR: orConditions })
+    }
+    where.AND = andConditions
+  }
+
   const queryOptions = {
-    where: {
-      bvid,
-      rpid: { gt: BigInt(cursor) },
-    },
+    where,
     orderBy: { rpid: 'asc' },
   }
+
+  let safeLimit = null
   if (limit !== null) {
-    queryOptions.take = Math.max(1, Number(limit))
+    safeLimit = Math.max(1, Number(limit))
+    queryOptions.take = safeLimit + 1
   }
 
   const rows = await prisma.comment.findMany(queryOptions)
 
+  let hasMore = false
+  let sliceRows = rows
+  if (safeLimit !== null && rows.length > safeLimit) {
+    hasMore = true
+    sliceRows = rows.slice(0, safeLimit)
+  }
+
   const items = []
-  for (const row of rows) {
+  for (const row of sliceRows) {
     items.push(serializeRow(row))
   }
 
   let nextCursor = null
-  if (limit !== null && items.length === limit && items.length > 0) {
+  if (hasMore && items.length > 0) {
     nextCursor = items[items.length - 1].rpid
   }
 
@@ -200,15 +269,17 @@ export async function getAllDanmakuData(bvid) {
 }
 
 /**
- * 按分 P CID 与排序方式分页读取视频弹幕。
+ * 按分 P CID、关键词与排序方式分页读取视频弹幕。
  * @param {string} bvid
  * @param {number} cursor
  * @param {number} limit
  * @param {number | null} cid
  * @param {'time' | 'weight'} sortBy
+ * @param {string} [keyword]
  */
-export async function getPagedDanmakuData(bvid, cursor, limit, cid, sortBy) {
+export async function getPagedDanmakuData(bvid, cursor, limit, cid, sortBy, keyword = '') {
   const prisma = getPrisma()
+  const tokens = parseKeywordTokens(keyword)
 
   const cidRows = await prisma.danmaku.findMany({
     where: { bvid },
@@ -224,6 +295,20 @@ export async function getPagedDanmakuData(bvid, cursor, limit, cid, sortBy) {
   const where = { bvid }
   if (cid !== null) {
     where.cid = BigInt(cid)
+  }
+
+  if (tokens.length > 0) {
+    const andConditions = []
+    for (const token of tokens) {
+      andConditions.push({
+        OR: [
+          { content: { contains: token } },
+          { time_text: { contains: token } },
+          { hash: { contains: token } },
+        ],
+      })
+    }
+    where.AND = andConditions
   }
 
   let orderBy = [

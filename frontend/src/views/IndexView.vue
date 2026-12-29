@@ -1,4 +1,7 @@
 <script setup>
+import { onBeforeUnmount, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { LoaderCircle } from '@lucide/vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 
@@ -12,6 +15,46 @@ const CACHED_VIEWS = [
   'UserView',
   'ProjectIntroView',
 ]
+
+const router = useRouter()
+const routeSwitching = ref(false)
+let switchShowTimer = null
+
+function clearSwitchTimer() {
+  if (switchShowTimer !== null) {
+    window.clearTimeout(switchShowTimer)
+    switchShowTimer = null
+  }
+}
+
+const removeBeforeEach = router.beforeEach((to, from) => {
+  if (to.path !== from.path) {
+    clearSwitchTimer()
+    // 延迟 80ms 再显示转圈，命中缓存的瞬时切换不闪烁，加载较慢时立刻给出反馈。
+    switchShowTimer = window.setTimeout(() => {
+      switchShowTimer = null
+      routeSwitching.value = true
+    }, 80)
+  }
+  return true
+})
+
+const removeAfterEach = router.afterEach(() => {
+  clearSwitchTimer()
+  routeSwitching.value = false
+})
+
+const removeOnError = router.onError(() => {
+  clearSwitchTimer()
+  routeSwitching.value = false
+})
+
+onBeforeUnmount(() => {
+  clearSwitchTimer()
+  removeBeforeEach()
+  removeAfterEach()
+  removeOnError()
+})
 </script>
 
 <template>
@@ -19,7 +62,13 @@ const CACHED_VIEWS = [
     <AppHeader />
     <div class="layout">
       <AppSidebar />
-      <main class="content">
+      <main class="content" :aria-busy="routeSwitching">
+        <div v-if="routeSwitching" class="route-loading-overlay" role="status" aria-live="polite">
+          <div class="route-loading-pill">
+            <LoaderCircle class="route-loading-spinner" :size="18" aria-hidden="true" />
+            <span>正在切换页面…</span>
+          </div>
+        </div>
         <RouterView v-slot="{ Component }">
           <KeepAlive :include="CACHED_VIEWS" :max="10">
             <component :is="Component" />
@@ -56,12 +105,53 @@ const CACHED_VIEWS = [
 }
 
 .content {
+  position: relative;
   flex: 1 1 auto;
   width: 100%;
   max-width: 1800px;
   min-width: 0;
   margin: 0 auto;
   padding: 20px 28px 32px;
+}
+
+.route-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(245, 247, 252, 0.55);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+.route-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  color: var(--index-accent-strong);
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--index-panel);
+  border: 1px solid #fecdd9;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.route-loading-spinner {
+  flex: none;
+  animation: route-spin 0.85s linear infinite;
+}
+
+@keyframes route-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 1024px) {

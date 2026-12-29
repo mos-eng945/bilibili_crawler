@@ -32,6 +32,7 @@ async function fetchVideosByFilters(filters, signal, authToken) {
   if (filters.type === 'all') {
     const result = await getVideos({
       category_id: filters.categoryId,
+      keyword: filters.keyword,
       sort_by: filters.sortBy,
       page: filters.page,
       page_size: PAGE_SIZE,
@@ -243,6 +244,7 @@ export function useOverviewVideos() {
     return {
       type: filters.type,
       text: filters.text,
+      keyword: filters.keyword || '',
       categoryId: filters.categoryId,
       sortBy: filters.sortBy,
       durationPreset: filters.durationPreset || 'all',
@@ -403,7 +405,7 @@ export function useOverviewVideos() {
   }
 
   async function searchVideos(filters, emptyTextMessage) {
-    if (loading.value) {
+    if (loading.value && filters.type !== 'all') {
       return
     }
 
@@ -412,9 +414,15 @@ export function useOverviewVideos() {
       copiedWeights = { ...filters.weights }
     }
 
+    let normalizedKeyword = ''
+    if (typeof filters.keyword === 'string') {
+      normalizedKeyword = filters.keyword.trim()
+    }
+
     const submittedFilters = {
       type: filters.type,
       text: filters.text,
+      keyword: normalizedKeyword,
       categoryId: filters.categoryId,
       sortBy: filters.sortBy,
       durationPreset: filters.durationPreset || 'all',
@@ -451,6 +459,7 @@ export function useOverviewVideos() {
     const nextFilters = {
       type: appliedFilters.value.type,
       text: appliedFilters.value.text,
+      keyword: appliedFilters.value.keyword || '',
       categoryId: appliedFilters.value.categoryId,
       sortBy: appliedFilters.value.sortBy,
       durationPreset: appliedFilters.value.durationPreset,

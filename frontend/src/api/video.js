@@ -18,10 +18,11 @@ export async function getCategories(options = {}) {
   return requestApi('/api/categories', { signal: options.signal })
 }
 
-// filters 使用后端字段名：category_id、page、page_size、sort_by。
+// filters 使用后端字段名：category_id、keyword、page、page_size、sort_by。
 export async function getVideos(filters = {}, options = {}) {
   const query = buildQuery({
     category_id: filters.category_id,
+    keyword: filters.keyword,
     page: filters.page,
     page_size: filters.page_size,
     sort_by: filters.sort_by,
@@ -82,7 +83,11 @@ export async function getVideoComments(bvid, options = {}) {
     cursor = options.cursor
   }
 
-  const query = buildQuery({ cursor, limit: 20 })
+  const query = buildQuery({
+    cursor,
+    limit: 20,
+    keyword: options.keyword,
+  })
   return requestApi(`/api/videos/${videoId}/comments${query}`, {
     signal: options.signal,
   })
@@ -100,6 +105,7 @@ export async function getVideoDanmaku(bvid, options = {}) {
     limit: 50,
     cid: options.cid,
     sort_by: options.sortBy,
+    keyword: options.keyword,
   })
   return requestApi(`/api/videos/${videoId}/danmaku${query}`, {
     signal: options.signal,

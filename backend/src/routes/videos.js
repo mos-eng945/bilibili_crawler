@@ -18,6 +18,7 @@ import {
   getPagedDanmakuData,
   getSubtitlesData,
   getVideoDetailData,
+  parseKeywordTokens,
   roundNumber,
   triggerBackgroundContentCrawl,
 } from '../services/videoService.js'
@@ -37,18 +38,33 @@ function invalidateVideoCountCache() {
 }
 
 /**
- * 在数据库层直接完成分类筛选、排序与分页，避免全表加载到应用内存。
+ * 在数据库层直接完成分类筛选、关键词过滤、排序与分页，避免全表加载到应用内存。
  * @param {string | null} categoryId
  * @param {number} page
  * @param {number} pageSize
  * @param {string} sortBy
+ * @param {string} [keyword]
  */
-async function queryVideosForListing(categoryId, page, pageSize, sortBy) {
+async function queryVideosForListing(categoryId, page, pageSize, sortBy, keyword = '') {
   const prisma = getPrisma()
+  const tokens = parseKeywordTokens(keyword)
+
+  const whereParts = []
+  if (categoryId) {
+    whereParts.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM video_categories vc WHERE vc.bvid = v.bvid AND vc.category_id = ${categoryId})`,
+    )
+  }
+  for (const token of tokens) {
+    const pattern = `%${token}%`
+    whereParts.push(
+      Prisma.sql`(v.bvid LIKE ${pattern} OR v.title LIKE ${pattern} OR COALESCE(u.up_name, '') LIKE ${pattern})`,
+    )
+  }
 
   let whereSql = Prisma.empty
-  if (categoryId) {
-    whereSql = Prisma.sql`WHERE EXISTS (SELECT 1 FROM video_categories vc WHERE vc.bvid = v.bvid AND vc.category_id = ${categoryId})`
+  if (whereParts.length > 0) {
+    whereSql = Prisma.sql`WHERE ${Prisma.join(whereParts, ' AND ')}`
   }
 
   let orderBySql = Prisma.sql`(0.4 * COALESCE(s.popularity, 0) + 0.3 * COALESCE(s.sentiment, 0) + 0.3 * COALESCE(s.comment_quality, 0)) DESC, v.bvid ASC`
@@ -64,7 +80,12 @@ async function queryVideosForListing(categoryId, page, pageSize, sortBy) {
   const safeLimit = Math.max(1, Number(pageSize))
   const safeOffset = Math.max(0, Number(offset))
 
-  const countQuery = Prisma.sql`SELECT COUNT(*) AS total FROM videos v ${whereSql}`
+  const countQuery = Prisma.sql`
+    SELECT COUNT(*) AS total
+    FROM videos v
+    LEFT JOIN up_info u ON u.mid = v.mid
+    ${whereSql}
+  `
   const listQuery = Prisma.sql`
     SELECT
       v.bvid,
@@ -81,9 +102,13 @@ async function queryVideosForListing(categoryId, page, pageSize, sortBy) {
     LIMIT ${safeLimit} OFFSET ${safeOffset}
   `
 
+  const useCountCache = tokens.length === 0
   const cacheKey = categoryId || '__all__'
   const now = Date.now()
-  const cachedCount = videoCountCache.get(cacheKey)
+  let cachedCount = null
+  if (useCountCache) {
+    cachedCount = videoCountCache.get(cacheKey)
+  }
 
   let total = 0
   let rows
@@ -97,10 +122,12 @@ async function queryVideosForListing(categoryId, page, pageSize, sortBy) {
     ])
     total = Number(countRows[0].total || 0)
     rows = listRows
-    videoCountCache.set(cacheKey, {
-      expiresAt: now + VIDEO_COUNT_CACHE_TTL_MS,
-      total,
-    })
+    if (useCountCache) {
+      videoCountCache.set(cacheKey, {
+        expiresAt: now + VIDEO_COUNT_CACHE_TTL_MS,
+        total,
+      })
+    }
   }
   const videos = []
   if (Array.isArray(rows)) {
@@ -141,6 +168,7 @@ export async function registerVideoRoutes(app) {
           additionalProperties: true,
           properties: {
             category_id: { type: 'string', description: '可选，分类 ID' },
+            keyword: { type: 'string', description: '可选，按标题、BV 号或 UP 主名称过滤' },
             page: { type: 'string', description: '页码（默认 1）', example: '1' },
             page_size: { type: 'string', description: '每页数量（1-100，默认 20）', example: '20' },
             sort_by: { type: 'string', description: '排序方式：score | view | time | popularity', example: 'score' },
@@ -155,6 +183,11 @@ export async function registerVideoRoutes(app) {
       categoryId = query.category_id.trim()
     }
 
+    let keyword = ''
+    if (typeof query.keyword === 'string') {
+      keyword = query.keyword.trim()
+    }
+
     const page = parseIntQuery(query.page, 1, 1, null, 'page')
     const pageSize = parseIntQuery(query.page_size, 20, 1, 100, 'page_size')
     let sortBy = 'score'
@@ -162,7 +195,7 @@ export async function registerVideoRoutes(app) {
       sortBy = query.sort_by.trim()
     }
 
-    return queryVideosForListing(categoryId, page, pageSize, sortBy)
+    return queryVideosForListing(categoryId, page, pageSize, sortBy, keyword)
   })
 
   // 获取单个视频详情
@@ -209,6 +242,7 @@ export async function registerVideoRoutes(app) {
           properties: {
             cursor: { type: 'string', description: '分页游标（默认 0）', example: '0' },
             limit: { type: 'string', description: '返回条数（1-100，默认 20）', example: '20' },
+            keyword: { type: 'string', description: '可选，按评论内容、用户名、IP 属地或图片地址过滤' },
           },
         },
       },
@@ -218,7 +252,11 @@ export async function registerVideoRoutes(app) {
     const query = request.query || {}
     const cursor = parseIntQuery(query.cursor, 0, 0, null, 'cursor')
     const limit = parseIntQuery(query.limit, 20, 1, 100, 'limit')
-    return getCommentsData(bvid, cursor, limit)
+    let keyword = ''
+    if (typeof query.keyword === 'string') {
+      keyword = query.keyword.trim()
+    }
+    return getCommentsData(bvid, cursor, limit, keyword)
   })
 
   // 获取视频弹幕（按分 P CID 和排序方式分页）
@@ -243,6 +281,7 @@ export async function registerVideoRoutes(app) {
             limit: { type: 'string', description: '返回条数（1-200，默认 50）', example: '50' },
             cid: { type: 'string', description: '可选，分 P CID' },
             sort_by: { type: 'string', description: '排序方式：time | weight', example: 'time' },
+            keyword: { type: 'string', description: '可选，按弹幕内容或时间过滤' },
           },
         },
       },
@@ -254,7 +293,11 @@ export async function registerVideoRoutes(app) {
     const limit = parseIntQuery(query.limit, 50, 1, 200, 'limit')
     const cid = parseOptionalNonNegativeInt(query.cid, 'cid')
     const sortBy = parseDanmakuSortBy(query.sort_by)
-    return getPagedDanmakuData(bvid, cursor, limit, cid, sortBy)
+    let keyword = ''
+    if (typeof query.keyword === 'string') {
+      keyword = query.keyword.trim()
+    }
+    return getPagedDanmakuData(bvid, cursor, limit, cid, sortBy, keyword)
   })
 
   // 获取视频字幕

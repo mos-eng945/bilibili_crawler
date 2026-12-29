@@ -18,10 +18,12 @@ const props = defineProps({
   overscan: { type: Number, default: 8 },
   bottomThreshold: { type: Number, default: 180 },
   searchable: { type: Boolean, default: true },
+  remoteSearch: { type: Boolean, default: false },
+  searchKeyword: { type: String, default: '' },
   searchPlaceholder: { type: String, default: '在当前表格中搜索关键词' },
 })
 
-const emit = defineEmits(['reach-bottom'])
+const emit = defineEmits(['reach-bottom', 'search'])
 
 const scrollContainerRef = ref(null)
 const headerRowRef = ref(null)
@@ -29,11 +31,13 @@ const scrollTop = ref(0)
 const viewportHeight = ref(600)
 const lockedColumnWidths = ref(null)
 const lockedTableWidth = ref(0)
-const tableSearchKeyword = ref('')
-const debouncedSearchKeyword = ref('')
+const tableSearchKeyword = ref(props.searchKeyword)
+const debouncedSearchKeyword = ref(props.searchKeyword)
 const tableSearchInputId = useId()
 
 let searchDebounceTimer = null
+let syncingExternalKeyword = false
+let isComposing = false
 
 let scrollFrameId = null
 let resizeObserver = null
@@ -64,7 +68,11 @@ const normalizedSearchTokens = computed(() => {
 })
 
 const isFiltering = computed(() => {
-  return normalizedSearchTokens.value.length > 0
+  return !props.remoteSearch && normalizedSearchTokens.value.length > 0
+})
+
+const hasActiveSearchText = computed(() => {
+  return debouncedSearchKeyword.value.trim().length > 0
 })
 
 function stringifyFieldValue(value) {
@@ -80,9 +88,9 @@ function stringifyFieldValue(value) {
   return String(value)
 }
 
-// 预构建每行的规范化搜索文本索引，仅在数据源或列结构变更时计算一次，避免每次按键重复序列化。
+// 预构建每行的规范化搜索文本索引，仅在本地搜索且数据源或列结构变更时计算一次。
 const indexedRowTexts = computed(() => {
-  if (!props.searchable) {
+  if (!props.searchable || props.remoteSearch) {
     return []
   }
 
@@ -120,7 +128,7 @@ const indexedRowTexts = computed(() => {
 })
 
 const filteredRows = computed(() => {
-  if (!props.searchable || !isFiltering.value) {
+  if (!props.searchable || props.remoteSearch || !isFiltering.value) {
     return props.rows
   }
 
@@ -145,20 +153,94 @@ const filteredRows = computed(() => {
   return matched
 })
 
+function resetScrollPosition() {
+  scrollTop.value = 0
+  if (scrollContainerRef.value) {
+    scrollContainerRef.value.scrollTop = 0
+  }
+}
+
+function applySearchKeyword(rawValue, immediate = false) {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+
+  const trimmed = rawValue.trim()
+
+  if (props.remoteSearch) {
+    if (immediate) {
+      debouncedSearchKeyword.value = trimmed
+      resetScrollPosition()
+      emit('search', trimmed)
+      return
+    }
+
+    let delayMs = 200
+    if (trimmed) {
+      delayMs = 400
+    }
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null
+      debouncedSearchKeyword.value = trimmed
+      resetScrollPosition()
+      emit('search', trimmed)
+    }, delayMs)
+    return
+  }
+
+  if (immediate || !trimmed) {
+    debouncedSearchKeyword.value = rawValue
+    resetScrollPosition()
+    return
+  }
+
+  searchDebounceTimer = window.setTimeout(() => {
+    searchDebounceTimer = null
+    debouncedSearchKeyword.value = rawValue
+    resetScrollPosition()
+  }, 180)
+}
+
+function handleCompositionStart() {
+  isComposing = true
+}
+
+function handleCompositionEnd() {
+  isComposing = false
+  applySearchKeyword(tableSearchKeyword.value, false)
+}
+
+function handleSearchEnter() {
+  if (isComposing) {
+    return
+  }
+  applySearchKeyword(tableSearchKeyword.value, true)
+}
+
 function clearTableSearch() {
   if (searchDebounceTimer !== null) {
     window.clearTimeout(searchDebounceTimer)
     searchDebounceTimer = null
   }
+  const hadText = tableSearchKeyword.value.trim().length > 0 || debouncedSearchKeyword.value.trim().length > 0
+  syncingExternalKeyword = true
   tableSearchKeyword.value = ''
   debouncedSearchKeyword.value = ''
+  nextTick(() => {
+    syncingExternalKeyword = false
+  })
+  resetScrollPosition()
+  if (props.remoteSearch && hadText) {
+    emit('search', '')
+  }
 }
 
 const statusText = computed(() => {
   if (props.loading) {
     return '加载中…'
   }
-  if (isFiltering.value && props.rows.length > 0) {
+  if (hasActiveSearchText.value && (props.remoteSearch || props.rows.length > 0)) {
     return `未找到包含“${tableSearchKeyword.value.trim()}”的记录`
   }
   return props.emptyText
@@ -351,9 +433,32 @@ function handleScroll() {
 }
 
 watch(
+  () => props.searchKeyword,
+  (nextKeyword) => {
+    let normalized = ''
+    if (typeof nextKeyword === 'string') {
+      normalized = nextKeyword
+    }
+    if (normalized === tableSearchKeyword.value) {
+      return
+    }
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer)
+      searchDebounceTimer = null
+    }
+    syncingExternalKeyword = true
+    tableSearchKeyword.value = normalized
+    debouncedSearchKeyword.value = normalized
+    nextTick(() => {
+      syncingExternalKeyword = false
+    })
+  },
+)
+
+watch(
   [columnSignature, () => props.rows.length > 0],
   ([nextSignature, hasRows], [prevSignature]) => {
-    if (nextSignature !== prevSignature) {
+    if (nextSignature !== prevSignature && !props.remoteSearch) {
       clearTableSearch()
     }
     if (!hasRows || nextSignature !== prevSignature) {
@@ -367,24 +472,10 @@ watch(
 )
 
 watch(tableSearchKeyword, (nextValue) => {
-  if (searchDebounceTimer !== null) {
-    window.clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
+  if (syncingExternalKeyword || isComposing) {
+    return
   }
-
-  if (!nextValue.trim()) {
-    debouncedSearchKeyword.value = ''
-  } else {
-    searchDebounceTimer = window.setTimeout(() => {
-      searchDebounceTimer = null
-      debouncedSearchKeyword.value = nextValue
-    }, 60)
-  }
-
-  scrollTop.value = 0
-  if (scrollContainerRef.value) {
-    scrollContainerRef.value.scrollTop = 0
-  }
+  applySearchKeyword(nextValue, false)
 })
 
 // 数据量跨过阈值启用虚拟滚动时，立即同步当前滚动位置，避免可视区域跳回顶部造成卡顿。
@@ -472,7 +563,10 @@ function formatValue(value) {
           v-model="tableSearchKeyword"
           type="search"
           :placeholder="searchPlaceholder"
-          :disabled="loading && rows.length === 0"
+          :disabled="!remoteSearch && loading && rows.length === 0"
+          @compositionstart="handleCompositionStart"
+          @compositionend="handleCompositionEnd"
+          @keydown.enter.prevent="handleSearchEnter"
         />
         <button
           v-if="tableSearchKeyword"
@@ -693,12 +787,12 @@ function formatValue(value) {
 .data-table-overlay {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.35);
-  backdrop-filter: blur(1px);
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(1.5px);
   pointer-events: none;
 }
 

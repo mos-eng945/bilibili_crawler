@@ -16,13 +16,18 @@ import {
   verifyPassword,
 } from '../src/security.js'
 import {
+  formatCookieHeader,
+  mergeCookiesFromCrossDomainUrl,
+  parseSetCookieHeaders,
+} from '../src/services/bilibiliQrService.js'
+import {
   analyzeVideoContentInPython,
   classifyQueryInPython,
   closePythonDaemon,
 } from '../src/services/pythonBridge.js'
 import { calculateSearchComprehensiveScore } from '../src/services/recommendService.js'
 import { parseCsvText } from '../src/services/videoPersistService.js'
-import { calculatePopularity, roundNumber } from '../src/services/videoService.js'
+import { calculatePopularity, parseKeywordTokens, roundNumber } from '../src/services/videoService.js'
 
 describe('security 与评分核心逻辑', () => {
   it('Argon2 密码哈希与校验正常', async () => {
@@ -110,6 +115,35 @@ describe('security 与评分核心逻辑', () => {
     assert.equal(rows[0].message, '第一行\n第二行, "很清楚"')
     assert.equal(rows[1].rpid, '102')
     assert.equal(rows[1].message, '简短评论')
+  })
+
+  it('Bilibili 二维码登录 Cookie 提取与拼接逻辑正常', () => {
+    const cookieMap = parseSetCookieHeaders([
+      'SESSDATA=sess_abc; Path=/; Domain=.bilibili.com; HttpOnly',
+      'bili_jct=csrf_123; Path=/; Domain=.bilibili.com',
+      'deleted_key=deleted; Path=/',
+    ])
+    mergeCookiesFromCrossDomainUrl(
+      cookieMap,
+      'https://passport.biligame.com/x/passport-login/web/crossDomain?DedeUserID=998877&SESSDATA=other_sess&Expires=15552000',
+    )
+    assert.equal(cookieMap.get('SESSDATA'), 'sess_abc')
+    assert.equal(cookieMap.get('bili_jct'), 'csrf_123')
+    assert.equal(cookieMap.get('DedeUserID'), '998877')
+    assert.equal(cookieMap.has('deleted_key'), false)
+    assert.equal(cookieMap.has('Expires'), false)
+
+    const header = formatCookieHeader(cookieMap)
+    assert.ok(header.includes('SESSDATA=sess_abc'))
+    assert.ok(header.includes('bili_jct=csrf_123'))
+    assert.ok(header.includes('DedeUserID=998877'))
+  })
+
+  it('parseKeywordTokens 正确拆分去重并限制词数', () => {
+    assert.deepEqual(parseKeywordTokens(''), [])
+    assert.deepEqual(parseKeywordTokens('   '), [])
+    assert.deepEqual(parseKeywordTokens('  doge   广东  doge  '), ['doge', '广东'])
+    assert.equal(parseKeywordTokens('a b c d e f g h i j').length, 8)
   })
 })
 
@@ -212,6 +246,26 @@ describe('Fastify HTTP 路由与参数校验', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/videos/BV1xx411c7mD/analysis/stop',
+    })
+    assert.equal(res.statusCode, 401)
+    assert.deepEqual(res.json(), { detail: '未登录' })
+  })
+
+  it('POST /api/bilibili/cookies/qr/generate 未携带凭证返回 401', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bilibili/cookies/qr/generate',
+      payload: {},
+    })
+    assert.equal(res.statusCode, 401)
+    assert.deepEqual(res.json(), { detail: '未登录' })
+  })
+
+  it('POST /api/bilibili/cookies/qr/poll 未携带凭证返回 401', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bilibili/cookies/qr/poll',
+      payload: { qrcode_key: 'demo_key' },
     })
     assert.equal(res.statusCode, 401)
     assert.deepEqual(res.json(), { detail: '未登录' })

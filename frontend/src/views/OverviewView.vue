@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onActivated, onMounted, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import BvidLink from '@/components/BvidLink.vue'
@@ -15,6 +15,7 @@ import { useOverviewStore } from '@/stores'
 const VALID_CATEGORIES = new Set(['all', 'search', 'up'])
 
 const route = useRoute()
+const allTableKeyword = ref('')
 const overviewStore = useOverviewStore()
 const {
   selectedCategory,
@@ -128,9 +129,14 @@ const showEmptyFallback = computed(() => {
 let lastQuerySignature = ''
 
 function buildQuerySignature() {
+  let tableKeyword = ''
+  if (selectedCategory.value === 'all') {
+    tableKeyword = allTableKeyword.value.trim()
+  }
   return JSON.stringify([
     selectedCategory.value,
     activeSearchInput.value.trim(),
+    tableKeyword,
     categoryId.value,
     sortBy.value,
     durationPreset.value,
@@ -139,9 +145,14 @@ function buildQuerySignature() {
 
 function handleSearch(options = {}) {
   lastQuerySignature = buildQuerySignature()
+  let keyword = ''
+  if (selectedCategory.value === 'all') {
+    keyword = allTableKeyword.value.trim()
+  }
   return searchVideos({
     type: selectedCategory.value,
     text: activeSearchInput.value.trim(),
+    keyword,
     categoryId: categoryId.value,
     sortBy: sortBy.value,
     durationPreset: durationPreset.value,
@@ -149,6 +160,21 @@ function handleSearch(options = {}) {
     force: Boolean(options.force),
   }, searchPlaceholder.value)
 }
+
+function handleAllTableSearch(nextKeyword) {
+  allTableKeyword.value = nextKeyword
+  if (selectedCategory.value !== 'all') {
+    return
+  }
+  handleSearch()
+}
+
+const activeTableSearchKeyword = computed(() => {
+  if (selectedCategory.value === 'all') {
+    return allTableKeyword.value
+  }
+  return ''
+})
 
 function handleSubmitSearch() {
   return handleSearch({ force: false })
@@ -418,8 +444,11 @@ onActivated(() => {
       :loading="loading"
       :loading-more="loadingMore"
       :searchable="selectedCategory !== 'search'"
+      :remote-search="selectedCategory === 'all'"
+      :search-keyword="activeTableSearchKeyword"
       empty-text="暂无查询结果"
       @reach-bottom="handleReachBottom"
+      @search="handleAllTableSearch"
     >
       <template #cell-bvid="{ value }">
         <BvidLink :bvid="value" />

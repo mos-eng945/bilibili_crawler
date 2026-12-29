@@ -20,7 +20,11 @@ async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
   }
 
   if (type === 'comments') {
-    return await getVideoComments(bvid, { cursor, signal })
+    return await getVideoComments(bvid, {
+      cursor,
+      signal,
+      keyword: options.keyword,
+    })
   }
 
   if (type === 'danmaku') {
@@ -29,6 +33,7 @@ async function fetchVideoByType(bvid, type, cursor, signal, options = {}) {
       signal,
       cid: options.cid,
       sortBy: options.sortBy,
+      keyword: options.keyword,
     })
   }
 
@@ -295,7 +300,7 @@ export function useVideoQuery() {
 
   // 发起新的视频查询，先清空旧数据，再从第一页开始请求。
   async function queryVideo(bvidInput, type, options = {}) {
-    if (loading.value) {
+    if (crawling.value) {
       return
     }
 
@@ -309,7 +314,16 @@ export function useVideoQuery() {
       && backgroundCrawling.value
       && backgroundCrawlBvid.value === trimmedBvid,
     )
-    reset({ keepBackground })
+
+    if (options.preserveRecords) {
+      // 搜索或筛选时保留当前列表并用遮罩提示加载，避免先清空表格再重建 DOM 引发重排卡顿。
+      cancelActiveRequest()
+      loadingMore.value = false
+      error.value = ''
+      notice.value = ''
+    } else {
+      reset({ keepBackground })
+    }
 
     if (!trimmedBvid) {
       error.value = '请输入视频 BV 号'
@@ -361,6 +375,7 @@ export function useVideoQuery() {
         && data
         && Array.isArray(data.items)
         && data.items.length === 0
+        && !options.keyword
         && !(type === 'danmaku' && options.cid)
       ) {
         shouldCrawl = true
