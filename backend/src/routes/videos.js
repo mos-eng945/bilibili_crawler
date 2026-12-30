@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client'
 import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
 import { getOptionalUserId, requireAuth } from '../plugins/auth.js'
-import { cancelVideoCrawl } from '../services/pythonBridge.js'
+import { cancelVideoCrawl } from '../services/crawlTaskControl.js'
 import {
   analyzeVideo,
   crawlAllParts,

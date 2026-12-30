@@ -5,7 +5,7 @@
 import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
 import { requireActiveUserCookie } from './cookieService.js'
-import { fetchAllBilibiliSearchVideos } from './pythonBridge.js'
+import { fetchAllBilibiliSearchVideos } from '../crawler/searchCrawler.js'
 import { createRunningTask, finishTask } from './taskService.js'
 import { roundNumber } from './videoService.js'
 

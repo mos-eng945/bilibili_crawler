@@ -145,10 +145,7 @@ export const AUTH_CONFIG = {
     process.env.DEFAULT_AVATAR || 'https://example.com/default-avatar.png',
 }
 
-export const PYTHON_CONFIG = {
-  executable: process.env.PYTHON_EXECUTABLE || 'python',
-  crawlerDir:
-    process.env.BILIBILI_CRAWLER_DIR || path.join(WORKSPACE_DIR, 'crawler'),
+export const CRAWLER_CONFIG = {
   timeoutSeconds: parseFloatEnv(process.env.BILIBILI_CRAWL_TIMEOUT, 300),
 }
 

@@ -12,7 +12,6 @@ import {
   generateBilibiliQrLoginSession,
   pollBilibiliQrLoginSession,
 } from '../services/bilibiliQrService.js'
-import { loginBilibiliInBrowser } from '../services/pythonBridge.js'
 import {
   parsePositiveBigIntId,
   validateCookieUpdatePayload,
@@ -430,78 +429,6 @@ export async function registerCookieRoutes(app) {
         bili_mid: savedResult.bili_mid,
         cookie: savedResult.cookie,
       }
-    },
-  )
-
-  // 通过本机浏览器扫码登录获取并加密保存 Cookie
-  app.post(
-    '/api/bilibili/cookies/browser-login',
-    {
-      preHandler: requireAuth,
-      schema: {
-        tags: ['Bilibili Cookie'],
-        summary: '通过本机浏览器登录获取 Cookie',
-        description:
-          '复用 crawler/login.py 启动本机浏览器打开 Bilibili，每 10 秒轮询登录状态（默认超时 300 秒），登录成功后自动同步保存 bilibili_state.json 并加密写入或更新当前用户的 Cookie 记录。',
-        security: [{ bearerAuth: [] }],
-        body: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', maxLength: 64, description: '可选，自定义名称；留空时自动使用 B 站昵称' },
-            remark: { type: 'string', maxLength: 255, description: '可选，备注信息' },
-            is_active: { type: 'boolean', default: true, description: '是否启用' },
-            timeout_seconds: { type: 'integer', minimum: 30, maximum: 600, default: 300, description: '等待扫码登录超时秒数' },
-          },
-        },
-        response: {
-          200: {
-            type: 'object',
-            properties: {
-              action: { type: 'string', description: 'created 或 updated' },
-              bili_uname: { type: 'string' },
-              bili_mid: { type: 'integer' },
-              cookie: COOKIE_META_SCHEMA,
-            },
-          },
-          400: ERROR_SCHEMA,
-          401: ERROR_SCHEMA,
-          408: ERROR_SCHEMA,
-          409: ERROR_SCHEMA,
-          502: ERROR_SCHEMA,
-        },
-      },
-    },
-    async (request) => {
-      const { body, customName, customRemark, isActive } = parseLoginCookieOptions(request.body)
-
-      let timeoutSeconds = 300
-      if (typeof body.timeout_seconds === 'number' && Number.isInteger(body.timeout_seconds)) {
-        timeoutSeconds = body.timeout_seconds
-      }
-
-      const loginResult = await loginBilibiliInBrowser(
-        request.currentUser.id,
-        timeoutSeconds,
-      )
-
-      const cookieValue = String(loginResult.cookie_value || '').trim()
-      if (!cookieValue) {
-        throw new HttpError(502, '浏览器登录未返回有效 Cookie')
-      }
-
-      const biliUname = String(loginResult.uname || '').trim()
-      const biliMid = Number(loginResult.mid || 0)
-
-      return saveEncryptedBilibiliCookie({
-        userId: request.currentUser.id,
-        cookieValue,
-        biliUname,
-        biliMid,
-        customName,
-        customRemark,
-        isActive,
-        sourceLabel: '浏览器登录',
-      })
     },
   )
 

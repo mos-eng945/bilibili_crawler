@@ -7,7 +7,7 @@
 import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
 import { requireActiveUserCookie } from './cookieService.js'
-import { fetchUpVideos } from './pythonBridge.js'
+import { fetchUpVideos } from '../crawler/upCrawler.js'
 import { createRunningTask, finishTask } from './taskService.js'
 import { calculatePopularity, roundNumber } from './videoService.js'
 

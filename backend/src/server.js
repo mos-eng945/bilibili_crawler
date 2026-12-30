@@ -6,7 +6,6 @@
 import { buildApp } from './app.js'
 import { SERVER_CONFIG, validateProductionSecurityConfig } from './config.js'
 import { closePrisma, connectDatabase } from './db.js'
-import { closePythonDaemon, warmupPythonDaemon } from './services/pythonBridge.js'
 import { markInterruptedTasksOnStartup } from './services/taskService.js'
 
 async function start() {
@@ -24,20 +23,13 @@ async function start() {
       host: SERVER_CONFIG.host,
       port: SERVER_CONFIG.port,
     })
-    // 默认按需懒启动 Python 常驻进程，避免启动与开发热重启时加载大模型拖慢服务；
-    // 生产环境如需开机预热，可显式设置 WARMUP_PYTHON_ON_START=true。
-    if (process.env.WARMUP_PYTHON_ON_START === 'true') {
-      warmupPythonDaemon()
-    }
   } catch (error) {
     app.log.error(error)
-    closePythonDaemon()
     await closePrisma()
     process.exit(1)
   }
 
   const shutdown = async () => {
-    closePythonDaemon()
     await app.close()
     await closePrisma()
     process.exit(0)

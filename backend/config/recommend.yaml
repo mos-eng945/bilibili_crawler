@@ -2,11 +2,7 @@
 # 权重可在前端或接口请求中由用户按需覆盖。
 
 similarity:
-  method: embedding
-  model_name: BAAI/bge-small-zh-v1.5
-  fallback: tfidf
-  embedding_score_min: 0.40
-  embedding_score_max: 0.80
+  method: tfidf
 
 classification:
   keyword_weight: 0.5
@@ -17,4 +13,3 @@ weights:
   popularity: 0.1
   sentiment: 0.2
   comment_quality: 0.2
-

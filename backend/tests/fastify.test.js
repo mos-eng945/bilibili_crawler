@@ -21,10 +21,23 @@ import {
   parseSetCookieHeaders,
 } from '../src/services/bilibiliQrService.js'
 import {
-  analyzeVideoContentInPython,
-  classifyQueryInPython,
-  closePythonDaemon,
-} from '../src/services/pythonBridge.js'
+  signWbiParams,
+} from '../src/crawler/bilibiliApi.js'
+import {
+  cleanHtmlText,
+  formatMilliseconds,
+  normalizeUrl,
+  parseDurationSeconds,
+  zoneName,
+} from '../src/crawler/common.js'
+import {
+  decodeDmSegMobileReply,
+} from '../src/crawler/dmProto.js'
+import {
+  analyzeVideoContent,
+  classifyQuery,
+  computeRelevance,
+} from '../src/services/nlpService.js'
 import { calculateSearchComprehensiveScore } from '../src/services/recommendService.js'
 import { parseCsvText } from '../src/services/videoPersistService.js'
 import { calculatePopularity, parseKeywordTokens, roundNumber } from '../src/services/videoService.js'
@@ -147,9 +160,49 @@ describe('security 与评分核心逻辑', () => {
   })
 })
 
-describe('Python 桥接子进程', () => {
-  it('classify_query 可正常调用 jieba 与 TF-IDF 识别分类', async () => {
-    const result = await classifyQueryInPython('Python 爬虫教程')
+describe('纯 JS 爬虫与 NLP 分析核心逻辑', () => {
+  it('WBI 签名生成包含 wts 与 32 位 md5 w_rid', () => {
+    const query = signWbiParams({ bvid: 'BV1xx411c7mD', cid: 12345 }, 'ea1db124af3c7062474693fa704f4ff8')
+    assert.ok(query.includes('bvid=BV1xx411c7mD'))
+    assert.ok(query.includes('cid=12345'))
+    assert.ok(/wts=\d+/.test(query))
+    assert.ok(/w_rid=[0-9a-f]{32}$/.test(query))
+  })
+
+  it('爬虫通用工具可正确解析时长、URL、HTML 标签与分区名', () => {
+    assert.equal(cleanHtmlText('<em class="keyword">Python</em> &amp; JS'), 'Python & JS')
+    assert.equal(normalizeUrl('//i0.hdslb.com/a.jpg'), 'https://i0.hdslb.com/a.jpg')
+    assert.equal(normalizeUrl('http://i0.hdslb.com/a.jpg'), 'https://i0.hdslb.com/a.jpg')
+    assert.equal(parseDurationSeconds('1:02:03'), 3723)
+    assert.equal(parseDurationSeconds('1:30'), 90)
+    assert.equal(formatMilliseconds(3723000), '01:02:03')
+    assert.equal(zoneName(231), '计算机技术')
+  })
+
+  it('纯 JS Protobuf 解码器可解析 DmSegMobileReply 弹幕分段', () => {
+    // 手工构造一条 DanmakuElem: id=42, progress=1500, content="讲得清楚", weight=8
+    const contentBytes = Buffer.from('讲得清楚', 'utf-8')
+    const elemBytes = Buffer.concat([
+      Buffer.from([0x08, 42]), // field 1 (id): 42
+      Buffer.from([0x10, 0xdc, 0x0b]), // field 2 (progress): 1500
+      Buffer.from([0x3a, contentBytes.length]), // field 7 (content)
+      contentBytes,
+      Buffer.from([0x48, 8]), // field 9 (weight): 8
+    ])
+    const replyBytes = Buffer.concat([
+      Buffer.from([0x0a, elemBytes.length]), // field 1 (elems)
+      elemBytes,
+    ])
+    const elems = decodeDmSegMobileReply(replyBytes)
+    assert.equal(elems.length, 1)
+    assert.equal(elems[0].id, 42n)
+    assert.equal(elems[0].progress, 1500)
+    assert.equal(elems[0].content, '讲得清楚')
+    assert.equal(elems[0].weight, 8)
+  })
+
+  it('classifyQuery 可纯 JS 识别学习方向分类', async () => {
+    const result = await classifyQuery('Python 爬虫教程')
     assert.equal(result.ok, true)
     assert.deepEqual(result.category, {
       id: 'programming',
@@ -159,8 +212,8 @@ describe('Python 桥接子进程', () => {
     assert.ok(result.candidates.length > 0)
   })
 
-  it('analyze_video_content 可纯计算弹幕情感与字幕关键词（无数据库依赖）', async () => {
-    const result = await analyzeVideoContentInPython(
+  it('analyzeVideoContent 可纯 JS 计算弹幕情感与字幕关键词', async () => {
+    const result = await analyzeVideoContent(
       'BV1xx411c7mD',
       ['讲得非常清楚，学到了很多', '通俗易懂，感谢老师'],
       [
@@ -175,6 +228,16 @@ describe('Python 桥接子进程', () => {
     assert.ok(result.sentiment >= 0 && result.sentiment <= 1)
     assert.equal(typeof result.keywords, 'string')
   })
+
+  it('computeRelevance 可纯 JS 计算视频文本与查询词的匹配度', async () => {
+    const result = await computeRelevance({
+      query: 'Python 爬虫基础教程',
+      video_text: 'Python 爬虫基础教程：请求接口、解析数据与数据结构',
+    })
+    assert.equal(result.ok, true)
+    assert.equal(typeof result.relevance_score, 'number')
+    assert.ok(result.relevance_score > 0 && result.relevance_score <= 1)
+  })
 })
 
 describe('Fastify HTTP 路由与参数校验', () => {
@@ -185,7 +248,6 @@ describe('Fastify HTTP 路由与参数校验', () => {
   })
 
   after(async () => {
-    closePythonDaemon()
     await app.close()
     await closePrisma()
   })
@@ -401,7 +463,7 @@ describe('Fastify HTTP 路由与参数校验', () => {
       })
       assert.equal(docsJsonRes.statusCode, 200)
       const openApiSpec = docsJsonRes.json()
-      assert.ok(openApiSpec.paths && openApiSpec.paths['/api/bilibili/cookies/browser-login'])
+      assert.ok(openApiSpec.paths && openApiSpec.paths['/api/bilibili/cookies/qr/generate'])
 
       // 8. Bilibili Cookie 管理流程（仅加密落库、接口绝不暴露 Cookie 内容）
       const testUserRow = await prisma.user.findUnique({

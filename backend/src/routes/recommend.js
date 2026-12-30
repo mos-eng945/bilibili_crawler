@@ -9,7 +9,7 @@ import {
 } from '../config.js'
 import { HttpError } from '../errors.js'
 import { getOptionalUserId } from '../plugins/auth.js'
-import { classifyQueryInPython } from '../services/pythonBridge.js'
+import { classifyQuery } from '../services/nlpService.js'
 import {
   querySearchTable,
   replaceSearchTableIfNeeded,
@@ -103,7 +103,7 @@ export async function registerRecommendRoutes(app) {
       category = { id: payload.category_id, name: categoryName }
       candidates = [{ id: payload.category_id, name: categoryName }]
     } else {
-      const classified = await classifyQueryInPython(payload.query)
+      const classified = await classifyQuery(payload.query)
       category = classified.category
       candidates = classified.candidates
     }

@@ -2,16 +2,17 @@
  * 视频采集结果入库、UP 主入库、分析写库与相关度向量缓存服务（全部通过 Prisma 操控 MySQL）。
  */
 
-import fs from 'node:fs'
 import { loadCategoriesConfig } from '../config.js'
 import { getPrisma } from '../db.js'
 import { HttpError } from '../errors.js'
 import {
-  analyzeVideoContentInPython,
-  computeRelevanceInPython,
   raiseIfCancelled,
   videoCancelKey,
-} from './pythonBridge.js'
+} from './crawlTaskControl.js'
+import {
+  analyzeVideoContent,
+  computeRelevance,
+} from './nlpService.js'
 
 const INFO_WORDS = [
   '为什么', '怎么', '如何', '请问', '建议', '注意', '总结',
@@ -362,12 +363,11 @@ async function upsertTags(tx, bvid, tags) {
 }
 
 /**
- * 导入单个 video_info.json 文件。
- * @param {string} filePath
+ * 写入单个视频基础信息对象。
+ * @param {Record<string, any>} data
  * @param {import('@prisma/client').PrismaClient} tx
  */
-async function importVideoInfoFile(filePath, tx) {
-  const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+async function importVideoInfoData(data, tx) {
   const normalized = normalizeInfoRow(data)
   if (!normalized) {
     return
@@ -377,13 +377,12 @@ async function importVideoInfoFile(filePath, tx) {
 }
 
 /**
- * 导入单个评论 CSV 文件（新记录批量 createMany，已存在记录增量 update）。
- * @param {string} filePath
+ * 写入内存中的一级评论数组（新记录批量 createMany，已存在记录增量替换）。
+ * @param {Array<Record<string, any>>} rows
  * @param {string} bvid
  * @param {import('@prisma/client').PrismaClient} tx
  */
-async function importCommentsFile(filePath, bvid, tx) {
-  const rows = readCsvFile(filePath)
+async function importCommentsRows(rows, bvid, tx) {
   const dedupedByRpid = new Map()
   for (const row of rows) {
     const rpid = toBigInt(row.rpid)
@@ -458,13 +457,12 @@ async function importCommentsFile(filePath, bvid, tx) {
 }
 
 /**
- * 导入单个弹幕 CSV 文件（新记录批量 createMany，已存在记录增量 update）。
- * @param {string} filePath
+ * 写入内存中的弹幕数组（新记录批量 createMany，已存在记录增量替换）。
+ * @param {Array<Record<string, any>>} rows
  * @param {string} bvid
  * @param {import('@prisma/client').PrismaClient} tx
  */
-async function importDanmakuFile(filePath, bvid, tx) {
-  const rows = readCsvFile(filePath)
+async function importDanmakuRows(rows, bvid, tx) {
   const dedupedById = new Map()
   for (const row of rows) {
     const danmakuId = toBigInt(row['弹幕id'] || row.id)
@@ -538,13 +536,12 @@ async function importDanmakuFile(filePath, bvid, tx) {
 }
 
 /**
- * 导入单个字幕 JSON 文件（新记录批量 createMany，已存在记录增量 update）。
- * @param {string} filePath
+ * 写入单条字幕轨道对象（新记录批量 createMany，已存在记录增量替换）。
+ * @param {Record<string, any>} data
  * @param {string} bvid
  * @param {import('@prisma/client').PrismaClient} tx
  */
-async function importSubtitleFile(filePath, bvid, tx) {
-  const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+async function importSubtitleData(data, bvid, tx) {
   const cid = toBigInt(data.cid)
   const page = toInt(data.page)
   const language = String(data.language || '').trim().slice(0, 32)
@@ -633,7 +630,7 @@ async function importSubtitleFile(filePath, bvid, tx) {
 }
 
 /**
- * 把单视频采集生成的文件写入 MySQL（全部通过 Prisma）。
+ * 把纯 JS 爬虫内存采集结果写入 MySQL（全部通过 Prisma）。
  * @param {string} bvid
  * @param {string[]} requestedParts
  * @param {boolean} includeInfo
@@ -651,34 +648,37 @@ export async function persistCrawlResultWithPrisma(
   const persisted = []
 
   try {
-    const infoData = partsData.info || {}
-    const infoPath = infoData.path
-    if (infoPath && (requestedParts.includes('info') || includeInfo)) {
-      await importVideoInfoFile(infoPath, prisma)
+    const infoData = partsData.info && partsData.info.data
+    if (infoData && (requestedParts.includes('info') || includeInfo)) {
+      await importVideoInfoData(infoData, prisma)
       persisted.push('info')
     }
 
     if (requestedParts.includes('comments') && partsData.comments) {
-      const paths = partsData.comments.paths || []
-      if (paths.length === 0) {
-        throw new Error('评论采集未生成 CSV 文件')
+      let rows = []
+      if (Array.isArray(partsData.comments.rows)) {
+        rows = partsData.comments.rows
       }
-      await importCommentsFile(paths[0], bvid, prisma)
+      await importCommentsRows(rows, bvid, prisma)
       persisted.push('comments')
     }
 
     if (requestedParts.includes('danmaku') && partsData.danmaku) {
-      const paths = partsData.danmaku.paths || []
-      for (const filePath of paths) {
-        await importDanmakuFile(filePath, bvid, prisma)
+      let rows = []
+      if (Array.isArray(partsData.danmaku.rows)) {
+        rows = partsData.danmaku.rows
       }
+      await importDanmakuRows(rows, bvid, prisma)
       persisted.push('danmaku')
     }
 
     if (requestedParts.includes('subtitles') && partsData.subtitles) {
-      const paths = partsData.subtitles.paths || []
-      for (const filePath of paths) {
-        await importSubtitleFile(filePath, bvid, prisma)
+      let tracks = []
+      if (Array.isArray(partsData.subtitles.tracks)) {
+        tracks = partsData.subtitles.tracks
+      }
+      for (const track of tracks) {
+        await importSubtitleData(track, bvid, prisma)
       }
       persisted.push('subtitles')
     }
@@ -868,8 +868,8 @@ export async function analyzeVideoWithPrisma(bvid) {
     })
   }
 
-  // 仅将弹幕情感与字幕关键词提取交给 Python（SnowNLP + jieba），不涉及数据库。
-  const nlpResult = await analyzeVideoContentInPython(
+  // 使用纯 JS NLP 计算弹幕情感与字幕关键词
+  const nlpResult = await analyzeVideoContent(
     bvid,
     danmakuContents,
     subtitleItems,
@@ -1070,33 +1070,11 @@ export async function computeRelevanceWithPrisma(bvid, query) {
     existingDimension = Number(embeddingRow.dimension || 0)
   }
 
-  const response = await computeRelevanceInPython({
+  const response = await computeRelevance({
     bvid,
     query,
     video_text: videoText,
-    existing_embedding_base64: existingEmbeddingBase64,
-    existing_dimension: existingDimension,
   })
-
-  if (
-    typeof response.new_embedding_base64 === 'string'
-    && response.new_embedding_base64.length > 0
-  ) {
-    const vectorBuffer = Buffer.from(response.new_embedding_base64, 'base64')
-    const dimension = Number(response.new_dimension || 0)
-    await prisma.videoEmbedding.upsert({
-      where: { bvid },
-      create: {
-        bvid,
-        embedding: vectorBuffer,
-        dimension,
-      },
-      update: {
-        embedding: vectorBuffer,
-        dimension,
-      },
-    })
-  }
 
   return Number(response.relevance_score || 0.0)
 }
