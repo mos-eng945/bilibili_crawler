@@ -15,6 +15,7 @@
 | --- | --- |
 | [`backend/README.md`](backend/README.md) | 后端运行方式、采集能力、评分与推荐逻辑概览 |
 | [`backend/docs/`](backend/docs/) | 系统级设计文档（`01-项目概述` 至 `16-数据库表字段说明`，含需求、页面、接口、登录、评分与数据库字段） |
+| [`backend/docs/17-AI使用规范.md`](backend/docs/17-AI使用规范.md) | AI 开发规范、修改边界、验证要求与 Git 约定 |
 | [`frontend/README.md`](frontend/README.md) | Web 前端结构、路由与开发说明 |
 | [`AGENTS.md`](AGENTS.md) | 仓库协作规范与开发约束 |
 

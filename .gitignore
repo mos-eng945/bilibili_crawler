@@ -1,7 +1,6 @@
 # Workspace-only files
 .vscode/
 .pytest_cache/
-AGENTS.md
 .playwright-cli/
 
 # OS metadata
